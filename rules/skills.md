@@ -78,6 +78,8 @@ Do not force the full chain onto small fixes, routine maintenance, documentation
 - Use available sub-agents only when the skill requires independent work or parallel review. Preserve the required separation between reviewers.
 - Keep platform translation outside upstream `SKILL.md` files so future snapshots remain directly comparable with upstream.
 - In skills sourced from `emilkowalski/skills`, resolve references to the skill `prototype` as `ui-prototype`. The engineering `prototype` retains its existing name and workflow.
+- Select multi-agent primitives per enabled plugin rules (`Orchestrator`, `run_workflow`, `/swarm`, `dispatch-lanes`); call `swarm` only on user `/swarm` or explicit skill instruction.
+- Keep custom agent files (`.agents/agents/*.md`) in target projects only, never in `~/.agents/`; pin models via the coordinator rather than frontmatter.
 
 ## Technology Adaptation
 
