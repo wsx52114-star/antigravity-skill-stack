@@ -1,7 +1,7 @@
 {
   "repository": "https://github.com/emilkowalski/skills",
-  "commit": "64eb3deb9a5fbfa041faf783e0bc3fd635872e9c",
-  "syncedAt": "2026-11-16T05:48:18.339Z",
+  "commit": "cdc447ac47ade70daa931b5134a56f9ba0b26e95",
+  "syncedAt": "2026-11-30T07:27:07.807Z",
   "files": [
     "LICENSE",
     "skills/animate-expo/RECIPES.md",
