@@ -49,7 +49,7 @@
 [`.github/upstream-sync/ownership.json`](.github/upstream-sync/ownership.json) 定義 allowlist、`categoryMap`（`engineering -> software`）、`upstreamLicensePath`、排除規則與受保護的專案自有路徑（`projectOwned`，不接受主上游寫入）：
 
 - `rules/**`、`plugins/**`、`docs/security/**`、`LICENSE`、`MAINTENANCE.md`、`README.md`、`CONTEXT.md`、`.gitignore`
-- `skills/hardware/**`、`skills/language/**`、`skills/ui-design/**`、`skills/security/**`、`skills/software/README.md`、`skills/productivity/README.md`、`skills/productivity/design-review/**`、`skills/productivity/doc-drift/**`、`skills/productivity/i-have-adhd/**`
+- `skills/hardware/**`、`skills/language/**`、`skills/ui-design/**`、`skills/security/**`、`skills/software/README.md`、`skills/productivity/README.md`、`skills/productivity/design-review/**`、`skills/productivity/dispatch-lanes/**`、`skills/productivity/doc-drift/**`、`skills/productivity/i-have-adhd/**`
 - `.github/upstream-sync/**`、`.github/skill-sync/**`、`.github/security-audit-sync/**`、`.github/i-have-adhd-sync/**`、`.github/emil-skills-sync/**`、`.github/taiwan-terminology-sync/**`、`.github/workflows/**`
 
 核心架構約束：

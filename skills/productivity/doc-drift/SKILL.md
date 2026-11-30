@@ -24,14 +24,20 @@ Use user-specified paths or subsystems when supplied. Otherwise, discover long-l
 - Checked-in specs (`docs/`, `specs/`), `CODING_STANDARDS.md`, root `AGENTS.md`
 - `DESIGN_NOTES.md` (or `.agents/docs/hardware-design-notes.md`), interconnect/pin-map tables, and referenced firmware/control modules (GPIO, I2C, SPI, Serial, MQTT topic/payload definitions)
 
-If more than ~8 documents are discovered without a narrowed subsystem, list the candidates and ask the user to narrow the scope before spawning subagents.
+If more than ~8 documents are discovered without a narrowed subsystem, list the candidates and pause for the user to choose either:
+
+- **Narrow scope**: select a subset (<= ~8 documents or one subsystem) for the standard 1–2 cold subagents.
+- **Broad read-only parallel audit**: explicitly approve auditing all candidates via `run_workflow` (fixed file list fan-out) or read-only `swarm` (disjoint subsystem lanes + cross-model `@verifier`).
 
 ### 2. Enforce cold isolation (Fail-closed)
 
-Spawn fresh-context read-only subagent(s) with **zero prior conversation history**, passing only the scoped document paths and implementation roots.
+Spawn fresh-context read-only subagent(s) with **zero prior conversation history**, passing only the scoped document paths and implementation roots:
 
-- For narrow scopes (one doc or subsystem), spawn a single fresh subagent.
-- When scope spans both **Vocabulary & ADR Validity** and **Spec & Interface Parity**, split into two parallel fresh subagents.
+- **Narrow scope** (one doc or subsystem): spawn a single fresh read-only subagent.
+- **Dual-axis scope** (<= ~8 docs spanning both **Vocabulary & ADR Validity** and **Spec & Interface Parity**): split into two parallel fresh read-only subagents.
+- **Broad scope** (> ~8 docs or multi-subsystem, only after explicit user approval in Step 1):
+  - *Fixed file fan-out*: invoke `run_workflow` (`parallel()` read-only agents with structured schemas, citing doc and code paths/lines).
+  - *Cross-subsystem audit*: explicitly invoke `swarm` (`swarm(action="title", ...)` and `swarm(action="add", ...)`) in **strictly read-only mode** with disjoint subsystem auditors and a cross-model `@verifier` verifying every cited doc/code path and 1-based line number before sign-off.
 
 If the host environment cannot spawn genuinely isolated fresh-context subagents, stop immediately and report the limitation instead of auditing in the current conversation.
 
