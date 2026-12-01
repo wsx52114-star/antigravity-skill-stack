@@ -1,15 +1,15 @@
 ---
 name: kicad-schematic
-description: Design, review, and sync KiCad schematics (.kicad_sch), opening electrical parameters, power trees/PWR_FLAG, footprints, BOM/DNP fields, front-panel FFC interconnects, shared GPIOs, tri-state LEDs, ADC key ladders, and ERC verification.
+description: Design, review, and synchronize KiCad schematics (.kicad_sch), opening design parameters, power/ground trees, footprints, BOM/DNP fields, interconnects, and ERC verification.
 ---
 
 # KiCad Schematic Design and Synchronization
 
-Applies to new designs, board revisions, multi-board interconnects, and jumper back-annotation from PCB layer reduction. Lock the five opening parameters before editing, then pass ERC before handing off to `kicad-pcb`.
+Applies to new designs, board revisions, multi-board interconnects, and jumper back-annotation from PCB layer reduction. Lock the five opening parameters before editing, and pass CLI ERC before handing off to `kicad-pcb` (running `--schematic-parity` once a `.kicad_pcb` exists).
 
 ## 1. Opening Design Parameters and Constraint Placement
 
-Confirm and record these five parameter groups with the design owner before starting or revising a board:
+Confirm and record these five parameter groups in the project's hardware design notes (`DESIGN_NOTES.md` or `.agents/docs/hardware-design-notes.md`) with the design owner before starting or revising a board:
 
 | Group | Items to Define and Confirm | Project Value |
 | --- | --- | --- |
@@ -38,4 +38,4 @@ Write checkable constraints into KiCad project configuration: put **Netclasses a
 ## 4. Agent Boundary and Verification Gate
 
 - **Agent vs. KiCad GUI boundary:** The agent may inspect `.kicad_sch`, `.kicad_pro`, `.kicad_dru`, and BOM fields, verify connectivity/footprint/DNP consistency, and run KiCad CLI checks. When schematic wiring edits, symbol placement, or GUI "Update PCB from Schematic" actions are required, output an itemized change list and stop for the user to apply or confirm in KiCad GUI.
-- **Schematic ERC and parity gate:** Hand off to `kicad-release` to run KiCad 10 CLI ERC (`sch erc --severity-all --format json`) and post-sync parity (`--schematic-parity`). Require **0 ERC errors**, audit every warning and `ignored_checks` entry, and record approved exception rationales in the sign-off summary.
+- **Schematic ERC and parity gate:** Run KiCad 10 CLI ERC (`kicad-cli sch erc --severity-all --format json`) via `kicad-release` and require **0 ERC errors** before handing a new schematic off to `kicad-pcb`. Once a `.kicad_pcb` exists (revisions, post-PCB sync, or jumper back-annotation), also run `--schematic-parity`. Audit every warning and `ignored_checks` entry and record approved exception rationales in the sign-off summary.

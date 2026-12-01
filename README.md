@@ -23,14 +23,14 @@ git clone https://github.com/wsx52114-star/antigravity-skill-stack.git "$HOME\.a
 powershell -ExecutionPolicy Bypass -File "$HOME\.agents\plugins\mount.ps1"
 ```
 
-WSL／Linux／macOS／Raspberry Pi：
+Linux／macOS／Raspberry Pi：
 
 ```bash
 git clone https://github.com/wsx52114-star/antigravity-skill-stack.git ~/.agents
 bash ~/.agents/plugins/mount.sh
 ```
 
-> 若 `~/.agents` 資料夾已存在，請先確認內容或備份，勿直接覆蓋。掛載指令碼會自動偵測自身路徑並安全合併 `~/.gemini/config/plugins.json`（保留既有設定、重複執行不重複加入）。
+> 若 `~/.agents` 資料夾已存在，請先確認內容或備份，勿直接覆蓋。若你在 WSL 開發但 Antigravity 執行於 Windows，請改用上方的 Windows PowerShell `mount.ps1`（寫入 Windows 路徑）。掛載指令碼會自動偵測自身路徑並安全合併 `~/.gemini/config/plugins.json`（保留既有設定、重複執行不重複加入）。
 
 <details>
 <summary>手動編輯 <code>plugins.json</code> 格式（進階／備用）</summary>
@@ -59,7 +59,7 @@ bash ~/.agents/plugins/mount.sh
 | :---: | --- | --- | --- | --- |
 | <img src="plugins/software/assets/logo.svg" width="20" height="20" alt="Software"> | [`software`](plugins/software/plugin.json) | 軟體開發（Software） | 開啟 | 規格討論、TDD 開發、除錯與程式碼審查（19） |
 | <img src="plugins/hardware/assets/logo.svg" width="20" height="20" alt="Hardware"> | [`hardware`](plugins/hardware/plugin.json) | 硬體開發（Hardware） | 開啟 | KiCad 電路圖、PCB 佈線與製造檔檢查（3） |
-| <img src="plugins/productivity/assets/logo.svg" width="20" height="20" alt="Productivity"> | [`productivity`](plugins/productivity/plugin.json) | 通用協作與生產力（Productivity） | 開啟 | 計畫壓力測試、設計冷讀、文件漂移稽核、對話交接、教學與提問輔助（10） |
+| <img src="plugins/productivity/assets/logo.svg" width="20" height="20" alt="Productivity"> | [`productivity`](plugins/productivity/plugin.json) | 通用協作與生產力（Productivity） | 開啟 | 計畫壓力測試、設計冷讀、分道派工閘道、文件漂移稽核、對話交接、教學與提問輔助（11） |
 | <img src="plugins/language/assets/logo.svg" width="20" height="20" alt="Language"> | [`language`](plugins/language/plugin.json) | 台灣用語規範（Language） | 開啟 | 繁體中文與台灣技術用語離線檢查（1） |
 | <img src="plugins/ui-design/assets/logo.svg" width="20" height="20" alt="UI Design"> | [`ui-design`](plugins/ui-design/plugin.json) | Web 與介面設計（UI Design） | 關閉 | 網頁動態、手勢、Apple 介面規範與 Swift（20） |
 | <img src="plugins/security/assets/logo.svg" width="20" height="20" alt="Security"> | [`security`](plugins/security/plugin.json) | 資安稽核（Security） | 關閉 | 程式碼與 API 漏洞檢查流程（1） |
@@ -67,15 +67,15 @@ bash ~/.agents/plugins/mount.sh
 
 ### 日常使用與更新
 
-- **使用方式**：直接用自然語言告訴 Antigravity 你想做的事（例如「幫我用 TDD 寫登入功能」、「對這個專案做資安檢查」），或輸入 `/技能名稱` 直接呼叫。
-- **保持更新**：先確認 `~/.agents` 沒有未儲存的修改，再執行 `git pull --ff-only` 即可取得最新技能。
+- **使用方式**：直接用自然語言告訴 Antigravity 你想做的事（例如「幫我用 TDD 寫登入功能」、「幫我對這份規格做設計冷讀審查」；若要使用資安稽核或 UI 設計，請先啟用對應的 `security` / `ui-design` 套件），或輸入 `/技能名稱` 直接呼叫。
+- **保持更新**：先以 `git status` 確認 `~/.agents` 沒有未儲存的修改（若有本地改動請先 commit 或 `git stash`），再執行 `git pull --ff-only` 取得最新技能；若遇分歧衝突，請先確認本地差異再手動整合。
 
 ## 資料夾說明
 
 | 資料夾 | 說明 |
 | --- | --- |
 | [`plugins/`](plugins/README.md) | 7 個可直接開關的領域套件設定（含 `plugin.json`、`assets/logo.svg` 圖示、選用專用規則，並以 `skills.json` 引用下方 `skills/`）。 |
-| [`skills/`](skills/) | 64 個技能的實際定義檔，依領域分類存放。 |
+| [`skills/`](skills/) | 65 個技能的實際定義檔，依領域分類存放。 |
 | [`rules/`](rules/) | 跨套件共用的基礎行為規範。 |
 | [`docs/`](docs/) | 各技能的補充參考文件。 |
 
@@ -101,7 +101,7 @@ bash ~/.agents/plugins/mount.sh
 | [`prototype`](skills/software/prototype/SKILL.md) | 可自動選用 | 建立驗證用原型，回答狀態、邏輯或 UI 設計問題。 |
 | [`research`](skills/software/research/SKILL.md) | 可自動選用 | 依高可信度的第一手資料研究問題，並將報告寫入儲存庫。 |
 | [`retro`](skills/software/retro/SKILL.md) | 需明確指定 | 回顧 coding session 並提出 agent 環境改善候選。 |
-| [`setup-matt-pocock-skills`](skills/software/setup-matt-pocock-skills/SKILL.md) | 需明確指定 | 首次使用前設定 issue tracker、triage labels 與 domain docs。 |
+| [`setup-matt-pocock-skills`](skills/software/setup-matt-pocock-skills/SKILL.md) | 需明確指定 | 首次使用前設定 issue tracker、triage labels 與領域術語與專案文件。 |
 | [`tdd`](skills/software/tdd/SKILL.md) | 可自動選用 | 以 red-green-refactor 和整合測試開發功能或修復 bug。 |
 | [`to-spec`](skills/software/to-spec/SKILL.md) | 需明確指定 | 將已確認的對話整理成 spec 並發布到專案 issue tracker。 |
 | [`to-tickets`](skills/software/to-tickets/SKILL.md) | 需明確指定 | 將 plan 或 spec 切成 tracer-bullet issues 並記錄 blocking edges。 |
@@ -156,6 +156,8 @@ bash ~/.agents/plugins/mount.sh
 
 ### 雜項工具（Misc）
 
+> 以下技能歸屬於預設關閉的 `in-progress` 套件，啟用後即可呼叫。
+
 | 關鍵字 | 觸發方式 | 用途 |
 | --- | --- | --- |
 | [`migrate-to-shoehorn`](skills/misc/migrate-to-shoehorn/SKILL.md) | 可自動選用 | 將 TypeScript 測試的 `as` assertions 遷移到 `@total-typescript/shoehorn`。 |
@@ -167,6 +169,7 @@ bash ~/.agents/plugins/mount.sh
 | 關鍵字 | 觸發方式 | 用途 |
 | --- | --- | --- |
 | [`design-review`](skills/productivity/design-review/SKILL.md) | 需明確指定 | 以零脈絡雙軸子代理冷讀審查規格或設計文件，於拆分為 issue 或實作前把關。 |
+| [`dispatch-lanes`](skills/productivity/dispatch-lanes/SKILL.md) | 需明確指定 | 檢查任務切道與前置護欄，並透過官方 `swarm` 或 `run_workflow` 執行分道派工與跨模型驗證。 |
 | [`doc-drift`](skills/productivity/doc-drift/SKILL.md) | 需明確指定 | 稽核長期專案文件（CONTEXT、ADR、規格、硬體設計筆記）與現行實作的漂移。 |
 | [`grill-me`](skills/productivity/grill-me/SKILL.md) | 需明確指定 | 以持續追問方式釐清並強化 plan 或 design。 |
 | [`grilling`](skills/productivity/grilling/SKILL.md) | 可自動選用 | 壓力測試使用者的計畫、決策或想法。 |
@@ -202,7 +205,7 @@ bash ~/.agents/plugins/mount.sh
 | 源自於 | [`cloudflare/security-audit-skill`](https://github.com/cloudflare/security-audit-skill)（Cloudflare, Inc.） | 資安稽核技能 | MIT（[security-audit/LICENSE](skills/security/security-audit/LICENSE)） |
 | 源自於 | [`ayghri/i-have-adhd`](https://github.com/ayghri/i-have-adhd)（Ayoub Ghriss） | ADHD 行動優先回覆技能（通用協作與生產力） | MIT（[i-have-adhd/LICENSE](skills/productivity/i-have-adhd/LICENSE)） |
 | 發展於 | [`frank890417/taiwan-md`](https://github.com/frank890417/taiwan-md)（Taiwan.md contributors） | 台灣用語規範的離線詞庫快照（衍生自 `data/terminology/*.yaml`） | 詞庫 CC BY-SA 4.0／程式 MIT（[NOTICE.md](skills/language/taiwan-term/references/taiwan-md/NOTICE.md)） |
-| 專案自有 | 本專案（`antigravity-skill-stack`） | 硬體開發、設計冷讀審查與文件漂移稽核、台灣用語掃描程式，以及套件、規則與同步機制 | MIT（[LICENSE](LICENSE)） |
+| 專案自有 | 本專案（`antigravity-skill-stack`） | 硬體開發、設計冷讀審查、分道派工閘道與文件漂移稽核、台灣用語掃描程式，以及套件、規則與同步機制 | MIT（[LICENSE](LICENSE)） |
 
 ### 致謝
 

@@ -30,27 +30,36 @@ def arguments() -> argparse.Namespace:
     return parser.parse_args()
 
 
+def _is_link(path: Path) -> bool:
+    return path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction())
+
+
 def validate_source_files(root: Path) -> None:
-    terminology = root / "data" / "terminology"
+    if _is_link(root):
+        raise ValueError("Taiwan.md snapshot root must not be a symlink")
+    data_dir = root / "data"
+    if _is_link(data_dir):
+        raise ValueError("Taiwan.md data directory must not be a symlink")
+    terminology = data_dir / "terminology"
     readme = root / "README.md"
-    if not readme.is_file() or readme.is_symlink():
+    if _is_link(readme) or not readme.is_file():
         raise ValueError("Taiwan.md root README.md is required")
-    if not terminology.is_dir() or terminology.is_symlink():
+    if _is_link(terminology) or not terminology.is_dir():
         raise ValueError("Taiwan.md data/terminology directory is required")
     yaml_files = sorted(terminology.glob("*.yaml"))
     if not yaml_files:
         raise ValueError("Taiwan.md terminology snapshot contains no YAML terms")
-    if any(path.is_symlink() or not path.is_file() for path in yaml_files):
+    if any(_is_link(path) or not path.is_file() for path in yaml_files):
         raise ValueError("Taiwan.md terminology source must contain regular YAML files only")
 
 
 def main() -> int:
     args = arguments()
-    repo_root = args.repo_root.resolve()
-    snapshot_root = args.snapshot_root.resolve()
     if len(args.sha) != 40 or any(character not in "0123456789abcdef" for character in args.sha):
         raise ValueError("--sha must be a full lowercase commit SHA")
-    validate_source_files(snapshot_root)
+    validate_source_files(args.snapshot_root)
+    repo_root = args.repo_root.resolve()
+    snapshot_root = args.snapshot_root.resolve()
 
     skill_root = repo_root / "skills" / "language" / "taiwan-term"
     output = skill_root / "references" / "taiwan-md" / "terminology.snapshot.json"

@@ -2,13 +2,11 @@
   "name": "productivity",
   "displayName": "通用協作與生產力（Productivity）",
   "version": "1.0.0",
-  "description": "Cross-domain collaboration, plan grilling, cold design review, doc drift audit, agent handoffs, teaching, questionnaires, and explicit-only ADHD formatting workflows.",
+  "description": "Cross-domain collaboration, plan grilling, cold design review, multi-lane dispatch, doc drift audit, agent handoffs, teaching, questionnaires, and explicit-only ADHD formatting workflows.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
-    "Stress-test my current architecture plan with grill-me",
-    "Run design-review on this spec or hardware design note with fresh subagents",
-    "Run doc-drift to audit CONTEXT.md, ADRs, and interface docs against current code",
-    "Summarize this conversation into a handoff document for a clean session",
-    "Format the next steps in an action-first checklist with i-have-adhd"
+    "Stress-test my current plan with grill-me or design-review",
+    "Run dispatch-lanes to gate and launch a verified multi-lane audit or swarm",
+    "Run doc-drift to audit CONTEXT.md, ADRs, and interface docs against current code"
   ]
 }

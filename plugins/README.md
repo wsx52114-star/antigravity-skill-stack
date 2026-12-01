@@ -8,7 +8,7 @@ Domain-scoped Antigravity 2.0 plugins layered over `../skills/` via each plugin'
 | :---: | --- | --- | --- | --- | --- |
 | [<img src="./software/assets/logo.svg" width="24" height="24" alt="Software">](./software/assets/logo.svg) | [`software`](./software/plugin.json) | 軟體開發（Software） | Enabled | `skills/software/*` (19) | [`rules/AGENTS.md`](./software/rules/AGENTS.md) |
 | [<img src="./hardware/assets/logo.svg" width="24" height="24" alt="Hardware">](./hardware/assets/logo.svg) | [`hardware`](./hardware/plugin.json) | 硬體開發（Hardware） | Enabled | `skills/hardware/*` (3) | [`rules/AGENTS.md`](./hardware/rules/AGENTS.md) |
-| [<img src="./productivity/assets/logo.svg" width="24" height="24" alt="Productivity">](./productivity/assets/logo.svg) | [`productivity`](./productivity/plugin.json) | 通用協作與生產力（Productivity） | Enabled | `skills/productivity/*` (10) | — |
+| [<img src="./productivity/assets/logo.svg" width="24" height="24" alt="Productivity">](./productivity/assets/logo.svg) | [`productivity`](./productivity/plugin.json) | 通用協作與生產力（Productivity） | Enabled | `skills/productivity/*` (11) | [`rules/AGENTS.md`](./productivity/rules/AGENTS.md) |
 | [<img src="./language/assets/logo.svg" width="24" height="24" alt="Language">](./language/assets/logo.svg) | [`language`](./language/plugin.json) | 台灣用語規範（Language） | Enabled | `skills/language/*` (1) | — |
 | [<img src="./ui-design/assets/logo.svg" width="24" height="24" alt="UI Design">](./ui-design/assets/logo.svg) | [`ui-design`](./ui-design/plugin.json) | Web 與介面設計（UI Design） | Disabled | `skills/ui-design/*` (20) | [`rules/AGENTS.md`](./ui-design/rules/AGENTS.md) |
 | [<img src="./security/assets/logo.svg" width="24" height="24" alt="Security">](./security/assets/logo.svg) | [`security`](./security/plugin.json) | 資安稽核（Security） | Disabled | `skills/security/*` (1) | [`rules/AGENTS.md`](./security/rules/AGENTS.md) |
@@ -26,9 +26,9 @@ Each plugin declares `"logo": "assets/logo.svg"` in `plugin.json` using a path r
 
 Repository CI (`.github/upstream-sync/validate.mjs`) enforces the following contracts across `plugins/<name>/`:
 
-- **`plugin.json`**: Allowed top-level fields are `name`, `displayName`, `description`, `version`, `author`, `homepage`, `repository`, `logo`, `suggestedPrompts`, and `disabled`. `name` (lowercase kebab-case matching the directory), `version`, and `description` are required; `"disabled": true` ships a plugin disabled by default (`ui-design`, `security`, `in-progress`).
-- **`skills.json`**: Requires a non-empty `entries` array with in-repository `path` values and optional regex `include_only` / `exclude` patterns. Together, all plugins must map 100% of runtime skills in `skills/` with no overlap.
-- **`rules/AGENTS.md`** (optional, present in `software`, `hardware`, `ui-design`, `security`): Must be a regular file, `<= 24,000` bytes, and contain **no YAML frontmatter** (unlike root `rules/skills.md`).
+- **`plugin.json`**: Allowed top-level fields are `name`, `displayName`, `description`, `version`, `author`, `homepage`, `repository`, `logo`, `suggestedPrompts`, and `disabled`. `name` (lowercase kebab-case matching the directory), `version`, and `description` are required; `disabled` (when set) must be a boolean (`"disabled": true` ships `ui-design`, `security`, and `in-progress` disabled by default); `logo` must be an in-plugin relative path to an existing regular file; and `suggestedPrompts` allows 1–3 non-empty strings.
+- **`skills.json`**: Requires a non-empty `entries` array with in-repository `path` values and optional regex `include_only` / `exclude` string arrays. Together, all plugins under `plugins/` must map 100% of runtime skills in `skills/` with no overlap.
+- **`rules/AGENTS.md`** (optional, present in `software`, `hardware`, `productivity`, `ui-design`, `security`): Must be a regular file, `<= 24,000` bytes, and contain **no YAML frontmatter** (unlike root `rules/skills.md`).
 
 ## Global Registration
 

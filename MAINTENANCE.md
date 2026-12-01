@@ -13,7 +13,7 @@
 
 | 上游 | 接收內容 | 版本紀錄（權威來源） |
 | --- | --- | --- |
-| [`mattpocock/skills`](https://github.com/mattpocock/skills) | 適用的 skills、開發文件與授權 | [upstream lock](.github/upstream-sync/upstream-lock.json) |
+| [`mattpocock/skills`](https://github.com/mattpocock/skills) | 適用的 skills、技能文件與授權 | [upstream lock](.github/upstream-sync/upstream-lock.json) |
 | [`cloudflare/security-audit-skill`](https://github.com/cloudflare/security-audit-skill) | `security-audit` 與其授權 | [security-audit lock](.github/security-audit-sync/upstream-lock.json) |
 | [`ayghri/i-have-adhd`](https://github.com/ayghri/i-have-adhd) | explicit-only `i-have-adhd` 與其授權 | [i-have-adhd lock](.github/i-have-adhd-sync/upstream-lock.json) |
 | [`emilkowalski/skills`](https://github.com/emilkowalski/skills) | UI 設計與介面 skills、參考文件與 MIT 授權 | [Emil skills lock](.github/emil-skills-sync/upstream-lock.json) |
@@ -49,7 +49,7 @@
 [`.github/upstream-sync/ownership.json`](.github/upstream-sync/ownership.json) 定義 allowlist、`categoryMap`（`engineering -> software`）、`upstreamLicensePath`、排除規則與受保護的專案自有路徑（`projectOwned`，不接受主上游寫入）：
 
 - `rules/**`、`plugins/**`、`docs/security/**`、`LICENSE`、`MAINTENANCE.md`、`README.md`、`CONTEXT.md`、`.gitignore`
-- `skills/hardware/**`、`skills/language/**`、`skills/ui-design/**`、`skills/security/**`、`skills/software/README.md`、`skills/productivity/README.md`、`skills/productivity/design-review/**`、`skills/productivity/doc-drift/**`、`skills/productivity/i-have-adhd/**`
+- `skills/hardware/**`、`skills/language/**`、`skills/ui-design/**`、`skills/security/**`、`skills/software/README.md`、`skills/productivity/README.md`、`skills/productivity/design-review/**`、`skills/productivity/dispatch-lanes/**`、`skills/productivity/doc-drift/**`、`skills/productivity/i-have-adhd/**`
 - `.github/upstream-sync/**`、`.github/skill-sync/**`、`.github/security-audit-sync/**`、`.github/i-have-adhd-sync/**`、`.github/emil-skills-sync/**`、`.github/taiwan-terminology-sync/**`、`.github/workflows/**`
 
 核心架構約束：
@@ -59,7 +59,7 @@
 - 開發專案各自的 `CONTEXT.md`、`GLOSSARY.md`／`GLOSSARY-MAP.md` 與 `docs/adr/` 必須留在各專案內。
 - 所有 upstream 同步 PR（含新增、刪除、改名或移動）一律須人工審查，不得 auto-merge。
 - `rules/skills.md` 須保持在 12,000 字元內，並由 rules contract test 檢查無舊路徑或名稱。
-- CI 執行的 `validate.mjs` 會檢查 `plugins/**` 契約：`plugin.json` 欄位白名單與必填欄位（`name`、`version`、`description`）、`plugins/*/rules/AGENTS.md`（一般檔案、`<= 24,000` bytes 且禁止 YAML frontmatter），以及各 `skills.json` 合計必須 100% 互斥覆蓋所有 runtime skills。
+- CI 執行的 `validate.mjs` 會檢查 `plugins/**` 契約：`plugins/` 須存在、`plugin.json` 欄位白名單、必填欄位（`name`、`version`、`description`）、`disabled` 布林型別、`logo` 有效相對檔案路徑、`suggestedPrompts` 上限 3 條、`plugins/*/rules/AGENTS.md`（一般檔案、`<= 24,000` bytes 且禁止 YAML frontmatter），以及各 `skills.json` 合計必須 100% 互斥覆蓋所有 runtime skills。
 
 ### 自動更新與檔案契約說明
 
@@ -67,8 +67,8 @@
 
 1. 以 matrix 呼叫共用的 [`sync-source.yml`](.github/workflows/sync-source.yml)，來源間互不影響（`fail-fast: false`），同一來源設有 concurrency 排隊。
 2. 比對來源最新 commit 與該來源 lock；無更新時直接跳過後續步驟（也不會取用 `SYNC_PR_TOKEN`）。
-3. 有更新時檢查快照、執行 adapter、透過 [索引工具](.github/skill-sync/indexes.mjs) 同步 `README.md`、`skills/productivity/README.md` 與 `skills/software/README.md`（主上游另外比對確保未夾帶其他修改）並通過全部測試，最後建立或沿用 review-only PR。
-4. 四個 JavaScript snapshot adapters 在寫入前會驗證完整 commit SHA 並拒絕 symlink 與不支援的檔案型別；`.gitattributes` 與快照產生器固定 Bash scripts 及詞庫快照使用 LF。
+3. 有更新時檢查快照、執行 adapter、透過 [索引工具](.github/skill-sync/indexes.mjs) 同步 `README.md`、`skills/productivity/README.md`、`skills/software/README.md` 與 `skills/ui-design/README.md`（主上游另外比對確保未夾帶其他修改）並通過全部測試，最後建立或沿用 review-only PR；若主上游與 `projectOwned` 碰撞（`blocked == 'true'`），workflow 會輸出摘要並以失敗結束。
+4. 四個 JavaScript snapshot adapters 與 Python `taiwan-terminology` adapter 在寫入前皆會驗證完整 commit SHA 並拒絕 symlink 與不支援的檔案型別；`.gitattributes` 與快照產生器固定 Bash／Python／同步指令碼及詞庫快照使用 LF。
 
 ---
 
@@ -80,7 +80,7 @@
 
 1. 建立 [fine-grained personal access token](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens)：
    - **Repository access**：僅選擇此 repository。
-   - **Repository permissions**：僅將 `Pull requests` 設為 `Read and write`（本流程透過 REST `POST /repos/{owner}/{repo}/pulls` 建立 PR，不需要 `Contents` 權限）。
+   - **Repository permissions**：僅將 `Pull requests` 設為 `Read and write`（由 workflow 的 `GITHUB_TOKEN` 以 `contents: write` 推送同步分支，再由 `SYNC_PR_TOKEN` 透過 REST `POST /repos/{owner}/{repo}/pulls` 建立 PR，且會在 push 前檢查 `SYNC_PR_TOKEN` 是否存在）。
 2. 到 GitHub Repository 的 `Settings → Secrets and variables → Actions` 新增 repository secret **`SYNC_PR_TOKEN`**，貼上該 token。
 3. 若 token 到期或撤銷請重新更新；若設定了強制要求額外 status check 的 ruleset，需補設定 GitHub App／PAT 或人工核准 workflow run。
 
@@ -91,6 +91,8 @@
 1. 前往 GitHub Repository 的 **Actions** 分頁，選取 [`Sync All Skills`](.github/workflows/sync-skills.yml)。
 2. 點選 **Run workflow**，在 `source` 下拉選單選擇 `all` 或單一來源（`upstream`、`security-audit`、`i-have-adhd`、`taiwan-terminology`、`emil-skills`）。
 3. 等待執行完成後，到 **Pull requests** 審查同步 PR 的差異與分類結果，確認無誤後人工合併。
+
+> 若上游新增未映射的技能而使 `validate.mjs` 在 PR 建立前失敗，請依工作流程錯誤訊息在本機手動拉取或補上對應 `plugins/<name>/skills.json` 映射／排除規則並送出審查，再重跑同步。
 
 ### 3. 驗證
 
@@ -105,7 +107,9 @@ node .github/upstream-sync/validate.mjs
 
 > 若修改 snapshot adapter 共用契約，務必執行 `snapshot-input.test.mjs` 與各 adapter 測試；Skill 行為實測與靜態契約檢查分開判定，未執行或略過的案例不代表通過。
 
-#### Antigravity Plugins 檢查（修改 `plugins/**` 後執行）
+#### Antigravity Plugins 檢查（修改 `plugins/**` 後本機執行）
+
+`validate.mjs` 在 CI 已檢查 manifest、`suggestedPrompts` 上限、`rules/AGENTS.md` 與覆蓋率；修改 `plugins/**` 後可再於本機執行 `agy plugin validate`（CI 不依賴 `agy` 二進位檔）：
 
 ```bash
 # 檢查單一 plugin（須為 0 errors）
@@ -120,7 +124,7 @@ agy plugin validate plugins/security --strict
 agy plugin validate plugins/in-progress --strict
 ```
 
-> 註：`ui-design` 內的上游 `emil-design-eng/SKILL.md` 與 `write-swift/SKILL.md` 超過 24,000 bytes 單檔讀取提醒門檻；為保留上游原貌不手動截斷，對 `plugins/ui-design` 執行非 strict 驗證（回報 2 項預期 warning、0 error）即可。
+> 註：`ui-design` 內的上游 `emil-design-eng/SKILL.md` 與 `write-swift/SKILL.md` 超過 24,000 bytes 上限，Antigravity 實測僅會載入前 24,000 bytes（`only the first 24000 are loaded`）；為保留上游原貌不手動截斷，對 `plugins/ui-design` 執行非 strict 驗證（回報 2 項預期 warning、0 error）即可。
 
 #### 台灣用語檢查（新增或修改中文文件後執行）
 
@@ -128,6 +132,8 @@ agy plugin validate plugins/in-progress --strict
 python skills/language/taiwan-term/scripts/audit_terms.py --mode detection
 ```
 
+> 驗收標準：除測試 fixture（`taiwan-terminology.test.mjs`）刻意包含的測試詞外，專案自有文件與規則在 `--mode detection` 下須為 0 筆誤用（詞庫快照 `terminology.snapshot.json` 預設已自動排除）。
+
 ### 4. 換行政策注意事項
 
-`.gitattributes` 固定 `.sh` 與 `terminology.snapshot.json` 使用 LF。若舊 checkout 尚未套用換行設定，先確認沒有尚未 commit 的修改，再重新整理這類檔案的換行；切勿為了通過檢查而手動改寫 lock 檔案內的 hash。
+`.gitattributes` 固定 `.sh`、`.py`、`.github/**/*.mjs` 與 `terminology.snapshot.json` 使用 LF。若舊 checkout 尚未套用換行設定，先確認沒有尚未 commit 的修改，再重新整理這類檔案的換行；切勿為了通過檢查而手動改寫 lock 檔案內的 hash。

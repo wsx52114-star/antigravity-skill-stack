@@ -7,6 +7,6 @@
   "suggestedPrompts": [
     "Run taiwan-term in detection mode across this repository",
     "Audit user-facing Traditional Chinese UI text with taiwan-term",
-    "Normalize domain terminology against Taiwan.md and .agents/CONTEXT.md"
+    "Normalize domain terminology against Taiwan.md and CONTEXT.md / .agents/CONTEXT.md"
   ]
 }

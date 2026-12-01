@@ -6,7 +6,11 @@
     "lock": ".github/upstream-sync/upstream-lock.json",
     "adapter": ".github/upstream-sync/apply-upstream-snapshot.mjs",
     "runtime": "node",
-    "paths": [],
+    "paths": [
+      "LICENSE",
+      "skills",
+      "docs"
+    ],
     "validationPaths": [
       "LICENSE",
       "skills",

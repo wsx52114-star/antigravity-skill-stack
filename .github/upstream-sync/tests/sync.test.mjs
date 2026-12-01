@@ -90,3 +90,18 @@ test("upstream edits to project-owned paths are blocked", () => {
     assert.match(result.stdout, /blocked=true/);
   } finally { item.cleanup(); }
 });
+
+test("non-ASCII paths under blocked prefixes cannot bypass collision checks", () => {
+  const item = fixture();
+  try {
+    const before = git(item.repo, "rev-parse", "HEAD");
+    mkdirSync(path.join(item.repo, "skills", "language"), { recursive: true });
+    writeFileSync(path.join(item.repo, "skills", "language", "測試.md"), "collision\n");
+    git(item.repo, "add", ".");
+    git(item.repo, "commit", "-m", "non-ascii collision");
+    const result = classify(item.repo, before, "HEAD");
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /blocked=true/);
+    assert.match(result.stdout, /collision_paths=skills\/language\/測試\.md/);
+  } finally { item.cleanup(); }
+});

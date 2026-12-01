@@ -1,3 +1,5 @@
-# These files are consumed as exact bytes or executed by Bash on every platform.
+# These files are consumed as exact bytes or executed by Bash/Python/Node on every platform.
 *.sh text eol=lf
+*.py text eol=lf
+.github/**/*.mjs text eol=lf
 /skills/language/taiwan-term/references/taiwan-md/terminology.snapshot.json text eol=lf

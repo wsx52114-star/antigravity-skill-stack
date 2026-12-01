@@ -14,9 +14,9 @@ const repoRoot = path.resolve(
 );
 const controlPlaneRoot = path.join(repoRoot, ".github", "upstream-sync");
 const policy = loadPolicy(controlPlaneRoot);
-const sources = loadSources();
-const repositoryFiles = listFiles(repoRoot);
+const sources = loadSources(repoRoot);
 const errors = [];
+const repositoryFiles = listFiles(repoRoot, repoRoot, [], errors);
 
 const runtimeNames = validateSkillsAndLayout(repoRoot, policy, sources, repositoryFiles, errors);
 validateLocks(repoRoot, policy, sources, repositoryFiles, runtimeNames, errors);

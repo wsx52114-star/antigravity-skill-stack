@@ -40,16 +40,23 @@ export function fetchSnapshot(repoRoot, source, snapshotRoot) {
   const result = { sha, short_sha: sha.slice(0, 12), changed: String(sha !== lock.commit), name: source.name, repository: source.repository };
   if (sha === lock.commit) return result;
 
-  const entries = git(repoRoot, "ls-tree", "-r", "FETCH_HEAD", "--", ...(source.validationPaths ?? source.paths));
+  for (const required of source.requiredPaths) git(repoRoot, "cat-file", "-e", `FETCH_HEAD:${required}`);
+  const requestedPaths = source.paths.length ? source.paths : (source.validationPaths ?? []);
+  const archivePaths = git(repoRoot, "-c", "core.quotePath=false", "ls-tree", "--name-only", "FETCH_HEAD", "--", ...requestedPaths)
+    .split(/\r?\n/)
+    .filter(Boolean);
+  if (!archivePaths.length) {
+    throw new Error(`Upstream snapshot contains no allowlisted paths for ${source.name}`);
+  }
+  const entries = git(repoRoot, "-c", "core.quotePath=false", "ls-tree", "-r", "FETCH_HEAD", "--", ...archivePaths);
   const invalid = entries.split(/\r?\n/).filter((line) => line && !/^100(?:644|755) blob /.test(line));
   if (invalid.length) throw new Error(`Upstream snapshot contains unsupported Git entries: ${invalid.join(", ")}`);
-  for (const required of source.requiredPaths) git(repoRoot, "cat-file", "-e", `FETCH_HEAD:${required}`);
   if (existsSync(snapshotRoot) && readdirSync(snapshotRoot).length) throw new Error("Snapshot destination must be empty");
   mkdirSync(snapshotRoot, { recursive: true });
   const archivePath = `${snapshotRoot}.tar`;
   try {
     // Keep checkout newline preferences from rewriting upstream snapshot bytes.
-    writeFileSync(archivePath, run("git", ["-C", repoRoot, "-c", "core.autocrlf=false", "archive", "--format=tar", "FETCH_HEAD", ...source.paths]));
+    run("git", ["-C", repoRoot, "-c", "core.autocrlf=false", "archive", "--format=tar", "--output", archivePath, "FETCH_HEAD", "--", ...archivePaths]);
     run("tar", ["-xf", archivePath, "-C", snapshotRoot]);
   } finally { rmSync(archivePath, { force: true }); }
   return result;
@@ -63,7 +70,9 @@ export function applySnapshot(repoRoot, source, snapshotRoot, sha) {
   const output = run(runtime, [path.join(repoRoot, source.adapter), "--repo-root", repoRoot, "--snapshot-root", snapshotRoot, "--sha", sha], { encoding: "utf8" });
   for (const [relative, { bytes, mode }] of planSkillIndexes(repoRoot, readRuntimeSkills(repoRoot), { categoryIndexes: managedCategoryIndexes })) {
     const destination = path.join(repoRoot, relative);
-    writeFileSync(destination, bytes);
+    if (!existsSync(destination) || !readFileSync(destination).equals(bytes)) {
+      writeFileSync(destination, bytes);
+    }
     if (process.platform !== "win32") chmodSync(destination, mode);
   }
   return output;
