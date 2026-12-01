@@ -43,5 +43,5 @@ Apply these rules when placing, editing, scripting, or reviewing `F.Silkscreen` 
 
 ## 6. Verification
 
-- **Silk-to-silk DRC caveat (`min_silk_clearance`):** When `min_silk_clearance` in `.kicad_pro` is `0` (KiCad's default), KiCad DRC does not flag silkscreen-to-silkscreen collisions. Either set `min_silk_clearance` to `>= 0.05 mm` in `.kicad_pro` or run a script against the `.kicad_pcb` to verify silkscreen clearances.
+- **Silk-to-silk DRC caveat (`min_silk_clearance`):** When `min_silk_clearance` in `.kicad_pro` is `0` (KiCad's default), KiCad DRC does not flag silkscreen-to-silkscreen collisions. Set `min_silk_clearance` to `>= 0.05 mm` in `.kicad_pro` so KiCad DRC enforces it natively; if kept at `0`, perform an explicit text/graphic bounding-box clearance check alongside the mirrored visual inspection before release.
 - **Pre-export visual inspection:** Before generating manufacturing outputs, inspect both front and back sides—viewing the back side **mirrored** (as seen looking directly at the back of the board)—to confirm no text is obscured, clipped, or mirrored backwards.

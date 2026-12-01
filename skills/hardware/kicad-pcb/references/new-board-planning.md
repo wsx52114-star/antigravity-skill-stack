@@ -30,6 +30,11 @@ When four layers with through vias cannot meet the constraints, compare **six la
 
 ## Obtain approval and record the baseline
 
-For the initial proposal and every subsequent stage or change, present the recommendation, evidence, alternatives, cost and schedule impact. Mark unavailable prices or lead times as pending. Wait for explicit user approval before implementation, including changes within an approved stage. Obtain distinct decisions on layer count and via technology. A single response can approve both when it explicitly covers both.
+Follow explicit numbered approval gates before proceeding to layout rules or fabrication:
 
-Record the approval in the project's hardware design notes (e.g., `DESIGN_NOTES.md` or `.agents/docs/hardware-design-notes.md`) against the revision and floorplan. Include board dimensions and shape, thickness and tolerances, stackup and copper weights, approved drill spans, placement, panel requirements, quantity and quote status. Use this record for fabrication handoff. Return fabricator substitutions or revised order terms to the user for approval before accepting them.
+1. **Stage 1 — Constraints & Envelope:** Confirm mechanical envelope, thickness/tolerances, electrical targets, and fab capabilities (mark missing inputs pending).
+2. **Stage 2 — Dimensioned Floorplan:** Present the placement sketch, critical current/return loops, and tightest pin escape. Wait for approval before locking placement.
+3. **Stage 3 — Layer Count & Eligible Via Spans:** Present the 2 -> 4 -> 6 evaluation, limiting constraint, and proposed drill spans (distinct explicit decision required for layer count and blind/buried via technology).
+4. **Stage 4 — Recorded Approved Baseline:** Record the approved revision in the project's hardware design notes (`DESIGN_NOTES.md` or `.agents/docs/hardware-design-notes.md`)—dimensions, thickness/tolerances, stackup/copper weights, approved drill spans, placement, panel requirements, quantity, and quote status—for fabrication handoff.
+
+For every stage or subsequent change within an approved stage, present the recommendation, evidence, alternatives, cost, and schedule impact (marking unavailable prices or lead times pending) and wait for explicit user approval. Return fabricator substitutions or revised order terms to the user for approval before accepting them.

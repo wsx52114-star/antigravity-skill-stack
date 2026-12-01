@@ -23,14 +23,14 @@ git clone https://github.com/wsx52114-star/antigravity-skill-stack.git "$HOME\.a
 powershell -ExecutionPolicy Bypass -File "$HOME\.agents\plugins\mount.ps1"
 ```
 
-WSL／Linux／macOS／Raspberry Pi：
+Linux／macOS／Raspberry Pi：
 
 ```bash
 git clone https://github.com/wsx52114-star/antigravity-skill-stack.git ~/.agents
 bash ~/.agents/plugins/mount.sh
 ```
 
-> 若 `~/.agents` 資料夾已存在，請先確認內容或備份，勿直接覆蓋。掛載指令碼會自動偵測自身路徑並安全合併 `~/.gemini/config/plugins.json`（保留既有設定、重複執行不重複加入）。
+> 若 `~/.agents` 資料夾已存在，請先確認內容或備份，勿直接覆蓋。若你在 WSL 開發但 Antigravity 執行於 Windows，請改用上方的 Windows PowerShell `mount.ps1`（寫入 Windows 路徑）。掛載指令碼會自動偵測自身路徑並安全合併 `~/.gemini/config/plugins.json`（保留既有設定、重複執行不重複加入）。
 
 <details>
 <summary>手動編輯 <code>plugins.json</code> 格式（進階／備用）</summary>
@@ -67,8 +67,8 @@ bash ~/.agents/plugins/mount.sh
 
 ### 日常使用與更新
 
-- **使用方式**：直接用自然語言告訴 Antigravity 你想做的事（例如「幫我用 TDD 寫登入功能」、「對這個專案做資安檢查」），或輸入 `/技能名稱` 直接呼叫。
-- **保持更新**：先確認 `~/.agents` 沒有未儲存的修改，再執行 `git pull --ff-only` 即可取得最新技能。
+- **使用方式**：直接用自然語言告訴 Antigravity 你想做的事（例如「幫我用 TDD 寫登入功能」、「幫我對這份規格做設計冷讀審查」；若要使用資安稽核或 UI 設計，請先啟用對應的 `security` / `ui-design` 套件），或輸入 `/技能名稱` 直接呼叫。
+- **保持更新**：先以 `git status` 確認 `~/.agents` 沒有未儲存的修改（若有本地改動請先 commit 或 `git stash`），再執行 `git pull --ff-only` 取得最新技能；若遇分歧衝突，請先確認本地差異再手動整合。
 
 ## 資料夾說明
 
@@ -101,7 +101,7 @@ bash ~/.agents/plugins/mount.sh
 | [`prototype`](skills/software/prototype/SKILL.md) | 可自動選用 | 建立驗證用原型，回答狀態、邏輯或 UI 設計問題。 |
 | [`research`](skills/software/research/SKILL.md) | 可自動選用 | 依高可信度的第一手資料研究問題，並將報告寫入儲存庫。 |
 | [`retro`](skills/software/retro/SKILL.md) | 需明確指定 | 回顧 coding session 並提出 agent 環境改善候選。 |
-| [`setup-matt-pocock-skills`](skills/software/setup-matt-pocock-skills/SKILL.md) | 需明確指定 | 首次使用前設定 issue tracker、triage labels 與 domain docs。 |
+| [`setup-matt-pocock-skills`](skills/software/setup-matt-pocock-skills/SKILL.md) | 需明確指定 | 首次使用前設定 issue tracker、triage labels 與領域術語與專案文件。 |
 | [`tdd`](skills/software/tdd/SKILL.md) | 可自動選用 | 以 red-green-refactor 和整合測試開發功能或修復 bug。 |
 | [`to-spec`](skills/software/to-spec/SKILL.md) | 需明確指定 | 將已確認的對話整理成 spec 並發布到專案 issue tracker。 |
 | [`to-tickets`](skills/software/to-tickets/SKILL.md) | 需明確指定 | 將 plan 或 spec 切成 tracer-bullet issues 並記錄 blocking edges。 |
@@ -155,6 +155,8 @@ bash ~/.agents/plugins/mount.sh
 | [`taiwan-term`](skills/language/taiwan-term/SKILL.md) | 可自動選用 | 依固定 Taiwan.md 詞庫快照檢查並修正台灣用語，保留領域術語與受保護文字。 |
 
 ### 雜項工具（Misc）
+
+> 以下技能歸屬於預設關閉的 `in-progress` 套件，啟用後即可呼叫。
 
 | 關鍵字 | 觸發方式 | 用途 |
 | --- | --- | --- |
