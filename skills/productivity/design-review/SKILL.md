@@ -6,13 +6,13 @@ disable-model-invocation: true
 
 # Design Review
 
-Two-axis cold review of a spec, architectural plan, or hardware design document before downstream work (`to-tickets`, coding, PCB layout, or fabrication).
+Two-axis cold review of a **pre-execution** spec, architectural plan, or hardware design document before downstream work (`to-tickets`, coding, PCB layout, or fabrication). Use `doc-drift` instead when auditing post-implementation drift across long-lived project documentation.
 
 ## Process
 
 ### 1. Pin the target artifact
 
-Resolve the target document from the user's argument: a file path, issue tracker reference, or project design notes (`docs/`, `specs/`, `.scratch/`, `DESIGN_NOTES.md`, or `.agents/docs/hardware-design-notes.md`). If missing or ambiguous, ask before proceeding.
+Resolve the target document from the user's argument: a file path, issue tracker reference, or project design notes (`docs/`, `specs/`, `.scratch/`, `DESIGN_NOTES.md`, or `.agents/docs/hardware-design-notes.md`). If missing or ambiguous, ask before proceeding. If the target lives in an issue tracker, fetch and inline its text in the parent context before spawning subagents so the comprehension reviewer stays codebase-blind.
 
 Confirm the target exists and is non-empty before spawning subagents.
 
@@ -30,11 +30,11 @@ Scan the current project for authoritative references to pass as pointers:
 
 Spawn two read-only subagents in parallel in **fresh context windows** with **zero prior conversation history**. Pass only the target artifact and pointer list from Step 2—exclude brainstorming chat, verbal caveats, and author rationale.
 
-If the host environment cannot spawn genuinely isolated fresh-context subagents, stop immediately and report the limitation instead of simulating a cold review in the current conversation.
+If the host environment cannot spawn genuinely isolated fresh-context subagents, or if either axis subagent fails or times out, stop and report the incomplete review rather than simulating a cold review in the current conversation.
 
 ### 4. Run both axes in parallel
 
-**Cold Comprehension & Assumptions subagent** (pass *target artifact + `CONTEXT.md` / `GLOSSARY.md` glossary ONLY*; keep it intentionally codebase-blind):
+**Cold Comprehension & Assumptions subagent** (pass *target artifact + `CONTEXT.md` / `GLOSSARY.md` glossary ONLY*—or state explicitly that the project has no glossary yet; keep it prompt-enforced codebase-blind, and reject any uncited codebase claims):
 
 > "Cold-read this spec/design document with no codebase access. Report, quoting exact target lines: (a) unstated assumptions or logical leaps a cold reader must guess; (b) undefined terms or terms conflicting with the glossary; (c) missing edge cases, failure modes, or ambiguous acceptance/scope boundaries; (d) whether the document is clear enough to slice into issues or execute directly. Respect thin-spec omissions if noted. Under 400 words."
 
