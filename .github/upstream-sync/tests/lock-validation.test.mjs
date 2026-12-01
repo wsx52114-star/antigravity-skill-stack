@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const validator = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "validate.mjs");
 
 function write(root, relative, content = "placeholder\n") {
@@ -126,7 +127,6 @@ function fixture(lock) {
     terminologySnapshot,
   );
   for (const required of [
-    ".github/skill-sync/sources.json",
     ".github/skill-sync/sync.mjs",
     ".github/skill-sync/indexes.mjs",
     ".github/workflows/sync-skills.yml",
@@ -139,7 +139,6 @@ function fixture(lock) {
     ".github/emil-skills-sync/lib.mjs",
     ".github/taiwan-terminology-sync/apply_upstream_snapshot.py",
     "rules/skills.md",
-    "skills/security/README.md",
     "skills/ui-design/README.md",
     "skills/security/security-audit/LICENSE",
     "skills/security/security-audit/report-schema.json",
@@ -149,6 +148,30 @@ function fixture(lock) {
     "MAINTENANCE.md",
     ".github/workflows/validate-antigravity.yml",
   ]) write(root, required, required.endsWith(".json") ? "{}\n" : undefined);
+  mkdirSync(path.join(root, ".github", "skill-sync"), { recursive: true });
+  copyFileSync(
+    path.join(repoRoot, ".github", "skill-sync", "sources.json"),
+    path.join(root, ".github", "skill-sync", "sources.json"),
+  );
+  write(root, "skills/security/README.md", "# Security\n\n- [`security-audit`](security-audit/SKILL.md)\n");
+  write(
+    root,
+    "plugins/core/plugin.json",
+    `${JSON.stringify({ name: "core", version: "1.0.0", description: "Core fixture plugin." })}\n`,
+  );
+  write(
+    root,
+    "plugins/core/skills.json",
+    `${JSON.stringify({
+      entries: [
+        { path: "../../skills/security" },
+        { path: "../../skills/productivity" },
+        { path: "../../skills/language" },
+        { path: "../../skills/ui-design" },
+        { path: "../../skills/software" },
+      ],
+    })}\n`,
+  );
   write(root, "skills/security/security-audit/SKILL.md", "---\nname: security-audit\ndescription: Audit.\n---\n");
   write(root, "skills/productivity/i-have-adhd/LICENSE", "MIT\n");
   write(root, "skills/productivity/i-have-adhd/SKILL.md", "---\nname: i-have-adhd\ndescription: Focus.\ndisable-model-invocation: true\n---\n");

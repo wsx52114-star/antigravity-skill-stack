@@ -1,4 +1,4 @@
-import { loadSources, matchFrontmatter } from "../upstream-sync/lib/snapshot.mjs";
+import { loadSources, parseSkillFrontmatter } from "../upstream-sync/lib/snapshot.mjs";
 
 export const upstreamRepository = loadSources()["emil-skills"].repository;
 export const destinationCategory = "ui-design";
@@ -13,11 +13,10 @@ export function upstreamSkillName(runtimeName) {
 }
 
 export function adaptSkill(content, sourceName) {
-  const matched = matchFrontmatter(content);
-  if (!matched || !new RegExp(`^name: ${sourceName}\\s*$`, "m").test(matched.body) ||
-      !/^description:\s*\S/m.test(matched.body)) {
+  const metadata = parseSkillFrontmatter(content);
+  if (!metadata || metadata.name !== sourceName || !metadata.description) {
     throw new Error(`Invalid Emil skill frontmatter: ${sourceName}/SKILL.md`);
   }
   if (sourceName !== "prototype") return content;
-  return content.replace(/^name: prototype\s*$/m, "name: ui-prototype");
+  return content.replace(/^(name:[ \t]*)prototype([ \t]*\r?)$/m, "$1ui-prototype$2");
 }

@@ -189,3 +189,15 @@ test("installed ui-design skills retain every relative Markdown reference", () =
     }
   }
 });
+
+test("Emil adapter preserves CRLF on alias rename and supports folded YAML descriptions", async () => {
+  const { adaptSkill } = await import("../../emil-skills-sync/lib.mjs");
+  const { parseSkillFrontmatter } = await import("../lib/snapshot.mjs");
+  const crlfSkill = "---\r\nname: prototype\r\ndescription: >-\r\n  Folded UI description.\r\n---\r\n\r\nBody.\r\n";
+  const adapted = adaptSkill(crlfSkill, "prototype");
+  assert.doesNotMatch(adapted, /(?<!\r)\n/);
+  assert.match(adapted, /^name: ui-prototype\r$/m);
+  const parsed = parseSkillFrontmatter(adapted);
+  assert.equal(parsed?.name, "ui-prototype");
+  assert.equal(parsed?.description, "Folded UI description.");
+});

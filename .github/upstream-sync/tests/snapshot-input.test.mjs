@@ -17,10 +17,46 @@ const adapters = [
 
 test("upstream ignores root symlinks outside its allowlist", () => {
   const root = mkdtempSync(path.join(tmpdir(), "antigravity-root-link-"));
+  let outside = null;
   try {
-    symlinkSync("CLAUDE.md", path.join(root, "AGENTS.md"));
+    try {
+      symlinkSync("CLAUDE.md", path.join(root, "AGENTS.md"));
+    } catch (error) {
+      if (error?.code === "EPERM" && process.platform === "win32") {
+        outside = mkdtempSync(path.join(tmpdir(), "antigravity-root-target-"));
+        symlinkSync(outside, path.join(root, "AGENTS.md"), "junction");
+      } else {
+        throw error;
+      }
+    }
     assert.deepEqual(listRegularFiles(root, root, [], (item) => item === "AGENTS.md"), []);
     assert.throws(() => listRegularFiles(root), /forbidden symlink/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+    if (outside) rmSync(outside, { recursive: true, force: true });
+  }
+});
+
+test("upstream rejects root allowlist directory symlink", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "antigravity-allowlist-link-"));
+  try {
+    const repo = path.join(root, "repo");
+    const source = path.join(root, "snapshot");
+    const outside = path.join(root, "outside");
+    mkdirSync(path.join(repo, ".github", "upstream-sync"), { recursive: true });
+    mkdirSync(path.join(source, "skills", "engineering", "demo"), { recursive: true });
+    mkdirSync(outside, { recursive: true });
+    writeFileSync(path.join(source, "LICENSE"), "license\n");
+    writeFileSync(path.join(source, "skills", "engineering", "demo", "SKILL.md"), "---\nname: demo\ndescription: Demo\n---\n");
+    writeFileSync(path.join(outside, "leak.md"), "leak\n");
+    symlinkSync(outside, path.join(source, "docs"), process.platform === "win32" ? "junction" : "dir");
+    assert.equal(spawnSync("git", ["-C", repo, "init", "--quiet"]).status, 0);
+    const result = spawnSync(process.execPath, [
+      path.join(github, "upstream-sync", "apply-upstream-snapshot.mjs"),
+      "--repo-root", repo, "--snapshot-root", source, "--sha", "a".repeat(40),
+    ], { encoding: "utf8" });
+    assert.equal(result.status, 2, result.stdout + result.stderr);
+    assert.match(result.stderr, /forbidden symlink/);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 

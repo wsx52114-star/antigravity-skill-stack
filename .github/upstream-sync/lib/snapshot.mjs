@@ -14,14 +14,17 @@ import path from "node:path";
 import process from "node:process";
 
 export const COMMIT_SHA_RE = /^[0-9a-f]{40}$/;
-const FRONTMATTER_RE = /^---\r?\n([\s\S]*?)\r?\n---/;
+const FRONTMATTER_RE = /^---\r?\n([\s\S]*?)\r?\n---(?=\r?\n|$)/;
 
 export function toPosixPath(relativePath) {
   return relativePath.split(path.sep).join("/");
 }
 
-export function loadSources() {
-  return JSON.parse(readFileSync(new URL("../../skill-sync/sources.json", import.meta.url), "utf8"));
+export function loadSources(repoRoot = null) {
+  const sourcesUrl = repoRoot
+    ? path.join(repoRoot, ".github", "skill-sync", "sources.json")
+    : new URL("../../skill-sync/sources.json", import.meta.url);
+  return JSON.parse(readFileSync(sourcesUrl, "utf8"));
 }
 
 export function isAntigravitySkillFile(relativePath) {
@@ -67,10 +70,22 @@ export function parseSkillFrontmatter(content) {
   if (!matched) return null;
   const field = (name) =>
     matched.body.match(new RegExp(`^${name}:[ \\t]*["']?(.+?)["']?[ \\t]*\\r?$`, "m"))?.[1];
+  const descriptionMatch = matched.body.match(/^description:[ \t]*(.*)$/m);
+  let description = descriptionMatch?.[1].trim();
+  if (description !== undefined && /^[>|][-+]?$/.test(description)) {
+    const block = matched.body
+      .slice(descriptionMatch.index + descriptionMatch[0].length)
+      .match(/^(?:\r?\n[ \t]+[^\r\n]*)+/)?.[0] ?? "";
+    description = block.replace(/\s+/g, " ").trim() || undefined;
+  } else if (description) {
+    description = description.replace(/^(['"])([\s\S]*)\1$/, "$2").trim() || undefined;
+  } else {
+    description = undefined;
+  }
   return {
     body: matched.body,
     name: field("name"),
-    description: field("description"),
+    description,
     explicit: /^disable-model-invocation:[ \t]*true[ \t]*\r?$/m.test(matched.body),
   };
 }

@@ -3,21 +3,32 @@ import path from "node:path";
 
 export function validatePlugins(repoRoot, runtimeNames, errors) {
   const pluginsRoot = path.join(repoRoot, "plugins");
-  if (!existsSync(pluginsRoot)) return;
+  if (!existsSync(pluginsRoot)) {
+    errors.push("Missing plugins directory: plugins");
+    return;
+  }
 
   const allowedPluginManifestFields = new Set([
     "name", "displayName", "description", "version", "author",
     "homepage", "repository", "logo", "suggestedPrompts", "disabled",
   ]);
   const pluginSkillOwners = new Map();
-  const compilePatterns = (patterns, label) => {
-    if (!Array.isArray(patterns)) return [];
+  const compilePatterns = (patterns, fieldName, label) => {
+    if (!Array.isArray(patterns)) {
+      errors.push(`Plugin ${fieldName} must be an array in ${label}`);
+      return [];
+    }
     return patterns.map((pattern) => {
       if (typeof pattern !== "string" || !pattern) {
         errors.push(`Invalid pattern in ${label}`);
         return null;
       }
-      return new RegExp(`^(?:${pattern})$`);
+      try {
+        return new RegExp(`^(?:${pattern})$`);
+      } catch (error) {
+        errors.push(`Invalid regex pattern '${pattern}' in ${label}: ${error.message}`);
+        return null;
+      }
     }).filter(Boolean);
   };
 
@@ -46,6 +57,30 @@ export function validatePlugins(repoRoot, runtimeNames, errors) {
       }
       if (typeof manifest.description !== "string" || !manifest.description.trim()) {
         errors.push(`Missing plugin.json description: ${relativeDir}/plugin.json`);
+      }
+      if (manifest.disabled !== undefined && typeof manifest.disabled !== "boolean") {
+        errors.push(`Invalid plugin.json disabled flag (must be boolean): ${relativeDir}/plugin.json`);
+      }
+      if (manifest.logo !== undefined) {
+        if (typeof manifest.logo !== "string" || !manifest.logo.trim() || /^[a-z]+:/i.test(manifest.logo) || path.isAbsolute(manifest.logo)) {
+          errors.push(`Invalid plugin.json logo path: ${relativeDir}/plugin.json`);
+        } else {
+          const resolvedLogo = path.resolve(pluginDir, manifest.logo);
+          const pluginPrefix = `${pluginDir}${path.sep}`;
+          if (resolvedLogo !== pluginDir && !resolvedLogo.startsWith(pluginPrefix)) {
+            errors.push(`Plugin logo path escapes plugin directory (${manifest.logo}): ${relativeDir}/plugin.json`);
+          } else if (!existsSync(resolvedLogo) || !lstatSync(resolvedLogo).isFile()) {
+            errors.push(`Plugin logo file does not exist (${manifest.logo}): ${relativeDir}/plugin.json`);
+          }
+        }
+      }
+      if (manifest.suggestedPrompts !== undefined) {
+        if (!Array.isArray(manifest.suggestedPrompts) ||
+            manifest.suggestedPrompts.some((prompt) => typeof prompt !== "string" || !prompt.trim())) {
+          errors.push(`Invalid plugin.json suggestedPrompts (must be non-empty strings): ${relativeDir}/plugin.json`);
+        } else if (manifest.suggestedPrompts.length > 3) {
+          errors.push(`Plugin suggestedPrompts exceeds maximum of 3: ${relativeDir}/plugin.json`);
+        }
       }
     } catch (error) {
       errors.push(`Invalid plugin.json (${relativeDir}): ${error.message}`);
@@ -92,8 +127,8 @@ export function validatePlugins(repoRoot, runtimeNames, errors) {
           errors.push(`Plugin entry directory does not exist (${item.path}): ${relativeDir}/skills.json`);
           continue;
         }
-        const includeOnly = item.include_only ? compilePatterns(item.include_only, `${relativeDir}/skills.json`) : null;
-        const exclude = item.exclude ? compilePatterns(item.exclude, `${relativeDir}/skills.json`) : [];
+        const includeOnly = item.include_only !== undefined ? compilePatterns(item.include_only, "include_only", `${relativeDir}/skills.json`) : null;
+        const exclude = item.exclude !== undefined ? compilePatterns(item.exclude, "exclude", `${relativeDir}/skills.json`) : [];
         for (const child of readdirSync(resolved, { withFileTypes: true })) {
           if (!child.isDirectory()) continue;
           if (!existsSync(path.join(resolved, child.name, "SKILL.md"))) continue;

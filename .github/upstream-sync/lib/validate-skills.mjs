@@ -7,18 +7,23 @@ function filesNamed(directory, filename, result = []) {
   if (!existsSync(directory)) return result;
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
     const fullPath = path.join(directory, entry.name);
+    if (entry.isSymbolicLink()) continue;
     if (entry.isDirectory()) filesNamed(fullPath, filename, result);
     else if (entry.isFile() && entry.name === filename) result.push(fullPath);
   }
   return result;
 }
 
-export function listFiles(root, directory = root, result = []) {
+export function listFiles(root, directory = root, result = [], errors = null) {
   if (!existsSync(directory)) return result;
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
     if (entry.name === ".git") continue;
     const fullPath = path.join(directory, entry.name);
-    if (entry.isDirectory()) listFiles(root, fullPath, result);
+    if (entry.isSymbolicLink()) {
+      if (errors) errors.push(`Repository contains a forbidden symlink: ${toPosixPath(path.relative(root, fullPath))}`);
+      continue;
+    }
+    if (entry.isDirectory()) listFiles(root, fullPath, result, errors);
     else if (entry.isFile()) result.push(toPosixPath(path.relative(root, fullPath)));
   }
   return result.sort();
@@ -167,11 +172,11 @@ export function validateSkillsAndLayout(repoRoot, policy, sources, repositoryFil
     errors.push(`Invalid i-have-adhd invocation policy: ${error.message}`);
   }
 
-  for (const category of ["productivity", "software", "ui-design"]) {
+  for (const category of ["productivity", "software", "ui-design", "hardware", "language", "security"]) {
     const categoryReadme = path.join(repoRoot, "skills", category, "README.md");
     if (!existsSync(categoryReadme)) continue;
     const content = readFileSync(categoryReadme, "utf8");
-    const links = [...content.matchAll(/\]\((\.\/([a-z0-9-]+)\/SKILL\.md)(?:#[^)]*)?\)/g)];
+    const links = [...content.matchAll(/\]\(((?:\.\/)?([a-z0-9-]+)\/SKILL\.md)(?:#[^)]*)?\)/g)];
     for (const match of links) {
       if (!existsSync(path.join(repoRoot, "skills", category, match[1]))) {
         errors.push(`Category README skill link does not exist: skills/${category}/${match[1]}`);

@@ -136,6 +136,19 @@ test("snapshot scanning rejects symlink Git entries before extraction", () => {
   } finally { rmSync(item.root, { recursive: true, force: true }); }
 });
 
+test("upstream archive only extracts allowlisted paths and skips unallowlisted symlinks", () => {
+  const item = fixture("upstream");
+  try {
+    const blob = execFileSync("git", ["-C", item.remote, "hash-object", "-w", "--stdin"], { input: "outside", encoding: "utf8" }).trim();
+    git(item.remote, "update-index", "--add", "--cacheinfo", `120000,${blob},outside-link`);
+    git(item.remote, "commit", "--quiet", "-m", "unallowlisted symlink");
+    const result = fetchSnapshot(item.repo, item.source, item.snapshot);
+    assert.equal(result.changed, "true");
+    assert.equal(existsSync(path.join(item.snapshot, "outside-link")), false);
+    assert.equal(existsSync(path.join(item.snapshot, "skills/prototype/SKILL.md")), true);
+  } finally { rmSync(item.root, { recursive: true, force: true }); }
+});
+
 for (const blocked of [false, true]) {
   test(`primary source retains content classification and collision blocking (${blocked})`, () => {
     const item = fixture("upstream");

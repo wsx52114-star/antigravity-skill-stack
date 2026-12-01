@@ -27,7 +27,7 @@ function parseArgs(argv) {
 }
 
 function git(repoRoot, args) {
-  return execFileSync("git", ["-C", repoRoot, ...args], { encoding: "utf8" }).trim();
+  return execFileSync("git", ["-C", repoRoot, "-c", "core.quotePath=false", ...args], { encoding: "utf8" }).trim();
 }
 
 function lines(value) {
@@ -78,10 +78,12 @@ function main() {
   };
   for (const [key, value] of Object.entries(output)) console.log(`${key}=${value}`);
   if (options.githubOutput) {
-    appendFileSync(
-      options.githubOutput,
-      Object.entries(output).map(([key, value]) => `${key}=${value}\n`).join(""),
-    );
+    const linesOut = Object.entries(output).map(([key, value]) => {
+      const line = `${key}=${value}`;
+      if (/[\r\n]/.test(line)) throw new Error(`Invalid multiline workflow output: ${key}`);
+      return `${line}\n`;
+    });
+    appendFileSync(options.githubOutput, linesOut.join(""));
   }
 }
 

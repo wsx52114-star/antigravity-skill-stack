@@ -33,7 +33,10 @@ function main() {
   if (typeof upstreamLicensePath !== "string" || !upstreamLicensePath.trim()) {
     throw new Error("Upstream ownership policy must define upstreamLicensePath");
   }
-  const isAllowedSource = (item) => item === "LICENSE" || matchesAny(item, ownership.upstreamAllowlist);
+  const isAllowedSource = (item) =>
+    item === "LICENSE" ||
+    matchesAny(item, ownership.upstreamAllowlist) ||
+    ownership.upstreamAllowlist.some((prefix) => prefix.endsWith("/") && item === prefix.slice(0, -1));
   const isManagedLocal = (item) => item === upstreamLicensePath || matchesAny(item, ownership.upstreamAllowlist);
   const isProjectOwned = (item) => matchesAny(item, ownership.projectOwned);
   const excludedSkillNames = new Set(ownership.excludedSkillNames ?? []);
