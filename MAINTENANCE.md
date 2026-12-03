@@ -49,7 +49,7 @@
 [`.github/upstream-sync/ownership.json`](.github/upstream-sync/ownership.json) 定義 allowlist、`categoryMap`（`engineering -> software`）、`upstreamLicensePath`、排除規則與受保護的專案自有路徑（`projectOwned`，不接受主上游寫入）：
 
 - `rules/**`、`plugins/**`、`docs/security/**`、`LICENSE`、`MAINTENANCE.md`、`README.md`、`CONTEXT.md`、`.gitignore`
-- `skills/hardware/**`、`skills/language/**`、`skills/ui-design/**`、`skills/security/**`、`skills/software/README.md`、`skills/productivity/README.md`、`skills/productivity/design-review/**`、`skills/productivity/dispatch-lanes/**`、`skills/productivity/doc-drift/**`、`skills/productivity/i-have-adhd/**`
+- `skills/hardware/**`、`skills/language/**`、`skills/ui-design/**`、`skills/security/**`、`skills/cli-offload/**`、`skills/software/README.md`、`skills/productivity/README.md`、`skills/productivity/design-review/**`、`skills/productivity/dispatch-lanes/**`、`skills/productivity/doc-drift/**`、`skills/productivity/i-have-adhd/**`
 - `.github/upstream-sync/**`、`.github/skill-sync/**`、`.github/security-audit-sync/**`、`.github/i-have-adhd-sync/**`、`.github/emil-skills-sync/**`、`.github/taiwan-terminology-sync/**`、`.github/workflows/**`
 
 核心架構約束：
@@ -115,12 +115,13 @@ node .github/upstream-sync/validate.mjs
 # 檢查單一 plugin（須為 0 errors）
 agy plugin validate plugins/<plugin-name>
 
-# 除了內含上游 >24,000 bytes SKILL.md 的 ui-design 之外，其餘 6 個 plugin 皆須通過 --strict
+# 除了內含上游 >24,000 bytes SKILL.md 的 ui-design 之外，其餘 7 個 plugin 皆須通過 --strict
 agy plugin validate plugins/software --strict
 agy plugin validate plugins/hardware --strict
 agy plugin validate plugins/productivity --strict
 agy plugin validate plugins/language --strict
 agy plugin validate plugins/security --strict
+agy plugin validate plugins/cli-offload --strict
 agy plugin validate plugins/in-progress --strict
 ```
 

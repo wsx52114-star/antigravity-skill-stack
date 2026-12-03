@@ -53,7 +53,7 @@ bash ~/.agents/plugins/mount.sh
 
 ### 依專案需求開關功能套件
 
-掛載後，打開 Antigravity 左側邊欄 **Customizations > Installed**（或使用 `agy plugin list` / `agy plugin enable <名稱>` / `agy plugin disable <名稱>`）即可隨時開關以下 7 個套件。關閉的套件不會載入，也不會浪費額外容量：
+掛載後，打開 Antigravity 左側邊欄 **Customizations > Installed**（或使用 `agy plugin list` / `agy plugin enable <名稱>` / `agy plugin disable <名稱>`）即可隨時開關以下 8 個套件。關閉的套件不會載入，也不會浪費額外容量：
 
 | 圖示 | 套件名稱 | 在 App 顯示的名稱 | 預設狀態 | 包含什麼功能 |
 | :---: | --- | --- | --- | --- |
@@ -63,6 +63,7 @@ bash ~/.agents/plugins/mount.sh
 | <img src="plugins/language/assets/logo.svg" width="20" height="20" alt="Language"> | [`language`](plugins/language/plugin.json) | 台灣用語規範（Language） | 開啟 | 繁體中文與台灣技術用語離線檢查（1） |
 | <img src="plugins/ui-design/assets/logo.svg" width="20" height="20" alt="UI Design"> | [`ui-design`](plugins/ui-design/plugin.json) | Web 與介面設計（UI Design） | 關閉 | 網頁動態、手勢、Apple 介面規範與 Swift（20） |
 | <img src="plugins/security/assets/logo.svg" width="20" height="20" alt="Security"> | [`security`](plugins/security/plugin.json) | 資安稽核（Security） | 關閉 | 程式碼與 API 漏洞檢查流程（1） |
+| <img src="plugins/cli-offload/assets/logo.svg" width="20" height="20" alt="CLI Offload"> | [`cli-offload`](plugins/cli-offload/plugin.json) | 外部 CLI 分工（CLI Offload） | 關閉 | 將子代理、大範圍掃描與大量重複作業分流至本機 Claude CLI 或 Codex CLI（1） |
 | <img src="plugins/in-progress/assets/logo.svg" width="20" height="20" alt="In Progress"> | [`in-progress`](plugins/in-progress/plugin.json) | 上游開發中與雜項（In Progress & Misc） | 關閉 | 上游測試中工具、寫作流程與 TypeScript 輔助（10） |
 
 ### 日常使用與更新
@@ -74,8 +75,8 @@ bash ~/.agents/plugins/mount.sh
 
 | 資料夾 | 說明 |
 | --- | --- |
-| [`plugins/`](plugins/README.md) | 7 個可直接開關的領域套件設定（含 `plugin.json`、`assets/logo.svg` 圖示、選用專用規則，並以 `skills.json` 引用下方 `skills/`）。 |
-| [`skills/`](skills/) | 65 個技能的實際定義檔，依領域分類存放。 |
+| [`plugins/`](plugins/README.md) | 8 個可直接開關的領域套件設定（含 `plugin.json`、`assets/logo.svg` 圖示、選用專用規則，並以 `skills.json` 引用下方 `skills/`）。 |
+| [`skills/`](skills/) | 66 個技能的實際定義檔，依領域分類存放。 |
 | [`rules/`](rules/) | 跨套件共用的基礎行為規範。 |
 | [`docs/`](docs/) | 各技能的補充參考文件。 |
 
@@ -154,6 +155,12 @@ bash ~/.agents/plugins/mount.sh
 | --- | --- | --- |
 | [`taiwan-term`](skills/language/taiwan-term/SKILL.md) | 可自動選用 | 依固定 Taiwan.md 詞庫快照檢查並修正台灣用語，保留領域術語與受保護文字。 |
 
+### 外部 CLI 分工（CLI Offload）
+
+| 關鍵字 | 觸發方式 | 用途 |
+| --- | --- | --- |
+| [`cli-worker`](skills/cli-offload/cli-worker/SKILL.md) | 可自動選用 | 將次要、獨立情境子代理或高 token 消耗作業分流給本機 Claude CLI 或 Codex CLI，由 Gemini 負責統籌規劃與驗收。 |
+
 ### 雜項工具（Misc）
 
 > 以下技能歸屬於預設關閉的 `in-progress` 套件，啟用後即可呼叫。
@@ -205,7 +212,7 @@ bash ~/.agents/plugins/mount.sh
 | 源自於 | [`cloudflare/security-audit-skill`](https://github.com/cloudflare/security-audit-skill)（Cloudflare, Inc.） | 資安稽核技能 | MIT（[security-audit/LICENSE](skills/security/security-audit/LICENSE)） |
 | 源自於 | [`ayghri/i-have-adhd`](https://github.com/ayghri/i-have-adhd)（Ayoub Ghriss） | ADHD 行動優先回覆技能（通用協作與生產力） | MIT（[i-have-adhd/LICENSE](skills/productivity/i-have-adhd/LICENSE)） |
 | 發展於 | [`frank890417/taiwan-md`](https://github.com/frank890417/taiwan-md)（Taiwan.md contributors） | 台灣用語規範的離線詞庫快照（衍生自 `data/terminology/*.yaml`） | 詞庫 CC BY-SA 4.0／程式 MIT（[NOTICE.md](skills/language/taiwan-term/references/taiwan-md/NOTICE.md)） |
-| 專案自有 | 本專案（`antigravity-skill-stack`） | 硬體開發、設計冷讀審查、分道派工閘道與文件漂移稽核、台灣用語掃描程式，以及套件、規則與同步機制 | MIT（[LICENSE](LICENSE)） |
+| 專案自有 | 本專案（`antigravity-skill-stack`） | 硬體開發、設計冷讀審查、分道派工閘道與文件漂移稽核、台灣用語掃描程式、外部 CLI 分工套件與執行程式，以及套件、規則與同步機制 | MIT（[LICENSE](LICENSE)） |
 
 ### 致謝
 

@@ -1,0 +1,13 @@
+{
+  "name": "cli-offload",
+  "displayName": "外部 CLI 分工（CLI Offload）",
+  "version": "1.0.0",
+  "disabled": true,
+  "description": "Route secondary, fresh-context subagent, and high-token-volume codebase work to local Claude CLI or Codex CLI while keeping primary orchestration and verification on Gemini.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Check local Claude CLI and Codex CLI readiness with cli-worker",
+    "Offload a read-only codebase exploration or cross-model review to Claude or Codex CLI",
+    "Run a high-volume batch refactor in an isolated git worktree via cli-worker"
+  ]
+}
