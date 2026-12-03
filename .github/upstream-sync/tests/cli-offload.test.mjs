@@ -88,15 +88,24 @@ if mode == "exit_fail":
     print("Simulated Claude CLI failure", file=sys.stderr)
     sys.exit(3)
 
-print(json.dumps({
+omit_usage = os.environ.get("FAKE_CLAUDE_OMIT_USAGE", "0") == "1"
+payload = {
     "type": "result",
     "is_error": False,
     "result": f"Claude回覆: {stdin_text}",
     "session_id": "claude-sess-123",
     "duration_ms": 42,
     "num_turns": 1,
-    "total_cost_usd": 0.01,
-}, ensure_ascii=False))
+}
+if not omit_usage:
+    payload["total_cost_usd"] = 0.01
+    payload["usage"] = {
+        "input_tokens": 120,
+        "cache_creation_input_tokens": 2500,
+        "cache_read_input_tokens": 18000,
+        "output_tokens": 450,
+    }
+print(json.dumps(payload, ensure_ascii=False))
 `,
     "utf8",
   );
@@ -186,7 +195,20 @@ print(json.dumps({
     "type": "item.completed",
     "item": {"id": "item-1", "type": "agent_message", "text": reply},
 }, ensure_ascii=False))
-print(json.dumps({"type": "turn.completed"}))
+omit_usage = os.environ.get("FAKE_CODEX_OMIT_USAGE", "0") == "1"
+multi_turn = os.environ.get("FAKE_CODEX_MULTI_TURN", "0") == "1"
+if omit_usage:
+    print(json.dumps({"type": "turn.completed"}))
+else:
+    print(json.dumps({
+        "type": "turn.completed",
+        "usage": {"input_tokens": 900, "cached_input_tokens": 5000, "output_tokens": 334},
+    }))
+    if multi_turn:
+        print(json.dumps({
+            "type": "turn.completed",
+            "usage": {"input_tokens": 100, "cached_input_tokens": 1000, "output_tokens": 66},
+        }))
 `,
     "utf8",
   );
@@ -666,6 +688,92 @@ test("per-backend concurrency lock serializes same provider, allows cross-provid
     const waiterJson = JSON.parse(waiterRes.stdout);
     assert.equal(waiterJson.ok, false);
     assert.match(waiterJson.stderr, /concurrency lock/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("cost and token usage dashboard formats cleanly for Claude, Codex, multi-turn Codex, and missing telemetry", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "cli-offload-telemetry-"));
+  try {
+    const claudeBin = makeFakeClaude(path.join(root, "cbin"));
+    const codexBin = makeFakeCodex(path.join(root, "xbin"));
+
+    // 1) Claude text & json with usage + cost_usd
+    const cText = runWorker(["--backend", "claude", "--claude-bin", claudeBin, "--format", "text", "--prompt", "ok"]);
+    assert.equal(cText.status, 0, cText.stderr);
+    assert.match(cText.stderr, /cost_usd=0\.0100\s+tokens\(in=120,cache_write=2500,cache_read=18000,out=450\)/);
+
+    const cJson = runWorker(["--backend", "claude", "--claude-bin", claudeBin, "--format", "json", "--prompt", "ok"]);
+    assert.equal(cJson.status, 0, cJson.stderr);
+    const cOut = JSON.parse(cJson.stdout);
+    assert.equal(cOut.total_cost_usd, 0.01);
+    assert.deepEqual(cOut.usage, {
+      input_tokens: 120,
+      cache_read_tokens: 18000,
+      cache_creation_tokens: 2500,
+      output_tokens: 450,
+    });
+
+    // 2) Claude missing usage & cost fallback
+    const cNoUsageText = runWorker(
+      ["--backend", "claude", "--claude-bin", claudeBin, "--format", "text", "--prompt", "no-usage"],
+      { env: { FAKE_CLAUDE_OMIT_USAGE: "1" } },
+    );
+    assert.equal(cNoUsageText.status, 0, cNoUsageText.stderr);
+    assert.match(cNoUsageText.stderr, /cost_usd=n\/a\s+tokens=n\/a/);
+
+    const cNoUsageJson = runWorker(
+      ["--backend", "claude", "--claude-bin", claudeBin, "--format", "json", "--prompt", "no-usage"],
+      { env: { FAKE_CLAUDE_OMIT_USAGE: "1" } },
+    );
+    assert.equal(cNoUsageJson.status, 0, cNoUsageJson.stderr);
+    const cNoOut = JSON.parse(cNoUsageJson.stdout);
+    assert.equal(cNoOut.total_cost_usd, null);
+    assert.equal(cNoOut.usage, null);
+
+    // 3) Codex single-turn text & json (with wall-clock duration fallback)
+    const xText = runWorker(["--backend", "codex", "--codex-bin", codexBin, "--format", "text", "--prompt", "ok"]);
+    assert.equal(xText.status, 0, xText.stderr);
+    assert.match(xText.stderr, /duration=\d+ms\s+turns=1\s+cost_usd=n\/a\s+tokens\(in=900,cache_read=5000,out=334\)/);
+
+    // 4) Codex multi-turn aggregation
+    const xMultiText = runWorker(
+      ["--backend", "codex", "--codex-bin", codexBin, "--format", "text", "--prompt", "multi"],
+      { env: { FAKE_CODEX_MULTI_TURN: "1" } },
+    );
+    assert.equal(xMultiText.status, 0, xMultiText.stderr);
+    assert.match(xMultiText.stderr, /turns=2\s+cost_usd=n\/a\s+tokens\(in=1000,cache_read=6000,out=400\)/);
+
+    const xMultiJson = runWorker(
+      ["--backend", "codex", "--codex-bin", codexBin, "--format", "json", "--prompt", "multi"],
+      { env: { FAKE_CODEX_MULTI_TURN: "1" } },
+    );
+    assert.equal(xMultiJson.status, 0, xMultiJson.stderr);
+    const xMultiOut = JSON.parse(xMultiJson.stdout);
+    assert.equal(xMultiOut.num_turns, 2);
+    assert.equal(typeof xMultiOut.duration_ms, "number");
+    assert.deepEqual(xMultiOut.usage, {
+      input_tokens: 1000,
+      cache_read_tokens: 6000,
+      cache_creation_tokens: null,
+      output_tokens: 400,
+    });
+
+    // 5) Codex missing usage fallback
+    const xNoUsageText = runWorker(
+      ["--backend", "codex", "--codex-bin", codexBin, "--format", "text", "--prompt", "no-usage"],
+      { env: { FAKE_CODEX_OMIT_USAGE: "1" } },
+    );
+    assert.equal(xNoUsageText.status, 0, xNoUsageText.stderr);
+    assert.match(xNoUsageText.stderr, /cost_usd=n\/a\s+tokens=n\/a/);
+
+    const xNoUsageJson = runWorker(
+      ["--backend", "codex", "--codex-bin", codexBin, "--format", "json", "--prompt", "no-usage"],
+      { env: { FAKE_CODEX_OMIT_USAGE: "1" } },
+    );
+    assert.equal(xNoUsageJson.status, 0, xNoUsageJson.stderr);
+    assert.equal(JSON.parse(xNoUsageJson.stdout).usage, null);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

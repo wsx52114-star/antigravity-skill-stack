@@ -756,6 +756,18 @@ def build_codex_command(
     return cmd
 
 
+def _int_or_none(value: object) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value
+
+
+def _float_or_none(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value)
+
+
 def parse_claude_json(raw_stdout: str) -> dict:
     """Parse Claude --output-format json output into a compact summary."""
     parsed = _extract_json_object(raw_stdout)
@@ -767,15 +779,31 @@ def parse_claude_json(raw_stdout: str) -> dict:
             "duration_ms": None,
             "num_turns": None,
             "total_cost_usd": None,
+            "usage": None,
             "parsed": False,
         }
+    raw_usage = parsed.get("usage")
+    usage: dict[str, int | None] | None = None
+    if isinstance(raw_usage, dict):
+        in_tok = _int_or_none(raw_usage.get("input_tokens"))
+        cache_read = _int_or_none(raw_usage.get("cache_read_input_tokens"))
+        cache_write = _int_or_none(raw_usage.get("cache_creation_input_tokens"))
+        out_tok = _int_or_none(raw_usage.get("output_tokens"))
+        if any(v is not None for v in (in_tok, cache_read, cache_write, out_tok)):
+            usage = {
+                "input_tokens": in_tok,
+                "cache_read_tokens": cache_read,
+                "cache_creation_tokens": cache_write,
+                "output_tokens": out_tok,
+            }
     return {
         "result": parsed.get("result") if isinstance(parsed.get("result"), str) else "",
         "is_error": bool(parsed.get("is_error", False)),
         "session_id": parsed.get("session_id"),
         "duration_ms": parsed.get("duration_ms"),
         "num_turns": parsed.get("num_turns"),
-        "total_cost_usd": parsed.get("total_cost_usd"),
+        "total_cost_usd": _float_or_none(parsed.get("total_cost_usd")),
+        "usage": usage,
         "parsed": True,
     }
 
@@ -787,6 +815,12 @@ def parse_codex_output(raw_stdout: str, last_message_file: Path | None = None) -
     error_messages: list[str] = []
     turns = 0
     is_error = False
+    in_tok_total = 0
+    cache_read_total = 0
+    out_tok_total = 0
+    has_in = False
+    has_cache_read = False
+    has_out = False
 
     for line in raw_stdout.splitlines():
         stripped = line.strip()
@@ -807,6 +841,23 @@ def parse_codex_output(raw_stdout: str, last_message_file: Path | None = None) -
         event_type = event.get("type")
         if event_type == "turn.completed":
             turns += 1
+            raw_usage = event.get("usage")
+            if isinstance(raw_usage, dict):
+                in_tok = _int_or_none(raw_usage.get("input_tokens"))
+                if in_tok is not None:
+                    in_tok_total += in_tok
+                    has_in = True
+                cached_raw = raw_usage.get("cached_input_tokens")
+                if cached_raw is None:
+                    cached_raw = raw_usage.get("cache_read_input_tokens")
+                cache_read = _int_or_none(cached_raw)
+                if cache_read is not None:
+                    cache_read_total += cache_read
+                    has_cache_read = True
+                out_tok = _int_or_none(raw_usage.get("output_tokens"))
+                if out_tok is not None:
+                    out_tok_total += out_tok
+                    has_out = True
         elif event_type in ("error", "turn.failed"):
             is_error = True
             err = event.get("error")
@@ -838,6 +889,15 @@ def parse_codex_output(raw_stdout: str, last_message_file: Path | None = None) -
     if not result_text and not session_id:
         result_text = raw_stdout.strip()
 
+    usage: dict[str, int | None] | None = None
+    if has_in or has_cache_read or has_out:
+        usage = {
+            "input_tokens": in_tok_total if has_in else None,
+            "cache_read_tokens": cache_read_total if has_cache_read else None,
+            "cache_creation_tokens": None,
+            "output_tokens": out_tok_total if has_out else None,
+        }
+
     return {
         "result": result_text,
         "is_error": is_error,
@@ -845,8 +905,46 @@ def parse_codex_output(raw_stdout: str, last_message_file: Path | None = None) -
         "duration_ms": None,
         "num_turns": turns or None,
         "total_cost_usd": None,
+        "usage": usage,
         "error_message": "\n".join(error_messages).strip(),
     }
+
+
+def _format_worker_meta(
+    backend: str,
+    ok: bool,
+    mode: str,
+    model: str,
+    summary: Mapping[str, object],
+) -> str:
+    cost = _float_or_none(summary.get("total_cost_usd"))
+    cost_str = f"{cost:.4f}" if cost is not None else "n/a"
+
+    usage = summary.get("usage")
+    if isinstance(usage, Mapping):
+        in_tok = usage.get("input_tokens")
+        cache_write = usage.get("cache_creation_tokens")
+        cache_read = usage.get("cache_read_tokens")
+        out_tok = usage.get("output_tokens")
+        parts = [f"in={in_tok if in_tok is not None else 'n/a'}"]
+        if cache_write is not None:
+            parts.append(f"cache_write={cache_write}")
+        parts.append(f"cache_read={cache_read if cache_read is not None else 'n/a'}")
+        parts.append(f"out={out_tok if out_tok is not None else 'n/a'}")
+        tokens_str = f"tokens({','.join(parts)})"
+    else:
+        tokens_str = "tokens=n/a"
+
+    duration = summary.get("duration_ms")
+    duration_str = f"{duration}ms" if duration is not None else "n/a"
+    turns = summary.get("num_turns")
+    turns_str = str(turns) if turns is not None else "n/a"
+    return (
+        f"[cli-worker] backend={backend} ok={ok} mode={mode} model={model} "
+        f"duration={duration_str} turns={turns_str} "
+        f"cost_usd={cost_str} {tokens_str} "
+        f"session={summary.get('session_id')}"
+    )
 
 
 def _default_backend(env: Mapping[str, str] | None = None) -> str:
@@ -1149,8 +1247,11 @@ def main(argv: list[str] | None = None) -> int:
         with _backend_lock(backend, lock_timeout=effective_lock_timeout, lock_dir=lock_dir):
             if backend == "claude":
                 cmd = build_claude_command(binary, args)
+                started_at = time.monotonic()
                 proc = _run_capture(cmd, timeout=args.timeout, cwd=args.cwd, prompt=prompt)
                 summary = parse_claude_json(proc.stdout)
+                if summary.get("duration_ms") is None:
+                    summary["duration_ms"] = int((time.monotonic() - started_at) * 1000)
             else:
                 codex_prompt = prompt
                 if args.append_system_prompt:
@@ -1173,6 +1274,7 @@ def main(argv: list[str] | None = None) -> int:
                         last_message_file=last_msg_file,
                         effective_cwd=effective_cwd,
                     )
+                    started_at = time.monotonic()
                     proc = _run_capture(
                         cmd,
                         timeout=args.timeout,
@@ -1180,6 +1282,8 @@ def main(argv: list[str] | None = None) -> int:
                         prompt=codex_prompt,
                     )
                     summary = parse_codex_output(proc.stdout, last_msg_file)
+                    if summary.get("duration_ms") is None:
+                        summary["duration_ms"] = int((time.monotonic() - started_at) * 1000)
     except ValueError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
@@ -1204,6 +1308,7 @@ def main(argv: list[str] | None = None) -> int:
                         "duration_ms": None,
                         "num_turns": None,
                         "total_cost_usd": None,
+                        "usage": None,
                         "stderr": msg,
                     },
                     ensure_ascii=False,
@@ -1234,6 +1339,7 @@ def main(argv: list[str] | None = None) -> int:
             "duration_ms": summary["duration_ms"],
             "num_turns": summary["num_turns"],
             "total_cost_usd": summary["total_cost_usd"],
+            "usage": summary["usage"],
             "stderr": stderr_text,
         }
         print(json.dumps(payload, ensure_ascii=False))
@@ -1242,11 +1348,7 @@ def main(argv: list[str] | None = None) -> int:
             print(summary["result"])
         elif not ok and stderr_text:
             print(stderr_text, file=sys.stderr)
-        meta = (
-            f"[cli-worker] backend={backend} ok={ok} mode={args.mode} model={reported_model} "
-            f"duration={summary['duration_ms']}ms turns={summary['num_turns']} "
-            f"session={summary['session_id']}"
-        )
+        meta = _format_worker_meta(backend, ok, args.mode, reported_model, summary)
         print(meta, file=sys.stderr)
         if not ok and stderr_text and summary["result"]:
             print(stderr_text, file=sys.stderr)
