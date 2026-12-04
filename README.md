@@ -63,7 +63,7 @@ bash ~/.agents/plugins/mount.sh
 | <img src="plugins/language/assets/logo.svg" width="20" height="20" alt="Language"> | [`language`](plugins/language/plugin.json) | 台灣用語規範（Language） | 開啟 | 繁體中文與台灣技術用語離線檢查（1） |
 | <img src="plugins/ui-design/assets/logo.svg" width="20" height="20" alt="UI Design"> | [`ui-design`](plugins/ui-design/plugin.json) | Web 與介面設計（UI Design） | 關閉 | 網頁動態、手勢、Apple 介面規範與 Swift（20） |
 | <img src="plugins/security/assets/logo.svg" width="20" height="20" alt="Security"> | [`security`](plugins/security/plugin.json) | 資安稽核（Security） | 關閉 | 程式碼與 API 漏洞檢查流程（1） |
-| <img src="plugins/cli-offload/assets/logo.svg" width="20" height="20" alt="CLI Offload"> | [`cli-offload`](plugins/cli-offload/plugin.json) | 外部 CLI 分工（CLI Offload） | 關閉 | 將子代理、大範圍掃描與大量重複作業分流至本機 Claude CLI 或 Codex CLI（1） |
+| <img src="plugins/cli-offload/assets/logo.svg" width="20" height="20" alt="CLI Offload"> | [`cli-offload`](plugins/cli-offload/plugin.json) | 外部 CLI 分工（CLI Offload） | 關閉 | 將子代理、大範圍掃描與大量重複作業分流至本機 Claude CLI 或 Codex CLI（2） |
 | <img src="plugins/in-progress/assets/logo.svg" width="20" height="20" alt="In Progress"> | [`in-progress`](plugins/in-progress/plugin.json) | 上游開發中與雜項（In Progress & Misc） | 關閉 | 上游測試中工具、寫作流程與 TypeScript 輔助（10） |
 
 ### 日常使用與更新
@@ -76,7 +76,7 @@ bash ~/.agents/plugins/mount.sh
 | 資料夾 | 說明 |
 | --- | --- |
 | [`plugins/`](plugins/README.md) | 8 個可直接開關的領域套件設定（含 `plugin.json`、`assets/logo.svg` 圖示、選用專用規則，並以 `skills.json` 引用下方 `skills/`）。 |
-| [`skills/`](skills/) | 66 個技能的實際定義檔，依領域分類存放。 |
+| [`skills/`](skills/) | 67 個技能的實際定義檔，依領域分類存放。 |
 | [`rules/`](rules/) | 跨套件共用的基礎行為規範。 |
 | [`docs/`](docs/) | 各技能的補充參考文件。 |
 
@@ -160,6 +160,7 @@ bash ~/.agents/plugins/mount.sh
 | 關鍵字 | 觸發方式 | 用途 |
 | --- | --- | --- |
 | [`cli-worker`](skills/cli-offload/cli-worker/SKILL.md) | 可自動選用 | 將次要、獨立情境子代理或高 token 消耗作業分流給本機 Claude CLI 或 Codex CLI，由 Gemini 負責統籌規劃與驗收。 |
+| [`cross-review`](skills/cli-offload/cross-review/SKILL.md) | 需明確指定 | 平行派發 Claude CLI 與 Codex CLI 進行對抗式跨模型審查，由 Gemini 切片驗證去重並彙整成本與風險。 |
 
 ### 雜項工具（Misc）
 
