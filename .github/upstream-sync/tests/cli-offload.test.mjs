@@ -68,7 +68,17 @@ if sleep_ms > 0:
 end_ts = time.time()
 if trace_file:
     Path(trace_file).write_text(
-        json.dumps({"argv": args, "stdin": stdin_text, "cwd": os.getcwd(), "start_ts": start_ts, "end_ts": end_ts}, ensure_ascii=False),
+        json.dumps({
+            "argv": args,
+            "stdin": stdin_text,
+            "cwd": os.getcwd(),
+            "cwd_entries": sorted(os.listdir(os.getcwd())),
+            "git_config_count": os.environ.get("GIT_CONFIG_COUNT"),
+            "git_config_key_2": os.environ.get("GIT_CONFIG_KEY_2"),
+            "git_optional_locks": os.environ.get("GIT_OPTIONAL_LOCKS"),
+            "start_ts": start_ts,
+            "end_ts": end_ts,
+        }, ensure_ascii=False),
         encoding="utf-8",
     )
 
@@ -89,13 +99,65 @@ if mode == "exit_fail":
     sys.exit(3)
 
 omit_usage = os.environ.get("FAKE_CLAUDE_OMIT_USAGE", "0") == "1"
+turns = int(os.environ.get("FAKE_CLAUDE_TURNS", "1") or "1")
+tool_calls = int(os.environ.get("FAKE_CLAUDE_TOOL_CALLS", "0") or "0")
+turn_sleep_ms = float(os.environ.get("FAKE_CLAUDE_TURN_SLEEP_MS", "0") or "0")
+split_blocks = os.environ.get("FAKE_CLAUDE_SPLIT_BLOCKS", "0") == "1"
+spawn_bg_pipe = os.environ.get("FAKE_CLAUDE_SPAWN_BG_PIPE", "0") == "1"
+bg_pipe_sleep_s = float(os.environ.get("FAKE_BG_PIPE_SLEEP_S", "5.0") or "5.0")
+use_u2028 = os.environ.get("FAKE_CLAUDE_RESULT_U2028", "0") == "1"
+stream_model = os.environ.get("FAKE_CLAUDE_STREAM_MODEL", "").strip()
+
+if spawn_bg_pipe:
+    import subprocess as _sp
+    _sp.Popen([sys.executable, "-c", f"import time; time.sleep({bg_pipe_sleep_s})"], close_fds=False)
+
+init_event = {"type": "system", "subtype": "init", "session_id": "claude-sess-123"}
+if stream_model:
+    init_event["model"] = stream_model
+print(json.dumps(init_event), flush=True)
+for t in range(1, turns + 1):
+    if turn_sleep_ms > 0:
+        time.sleep(turn_sleep_ms / 1000.0)
+    if split_blocks:
+        print(json.dumps({
+            "type": "assistant",
+            "session_id": "claude-sess-123",
+            "message": {"id": f"msg_{t}", "role": "assistant", "content": [{"type": "text", "text": f"turn {t}"}]},
+        }, ensure_ascii=False), flush=True)
+        if t < turns:
+            print(json.dumps({
+                "type": "assistant",
+                "session_id": "claude-sess-123",
+                "message": {"id": f"msg_{t}", "role": "assistant", "content": [{"type": "tool_use", "id": f"toolu_{t}", "name": "Read", "input": {"file_path": "README.md"}}]},
+            }, ensure_ascii=False), flush=True)
+        continue
+    content = [{"type": "text", "text": f"turn {t}"}]
+    if t < turns or tool_calls > 0:
+        count = tool_calls if (t == turns and tool_calls > 0) else 1
+        for k in range(count):
+            content.append({
+                "type": "tool_use",
+                "id": f"toolu_{t}_{k}",
+                "name": "Read",
+                "input": {"file_path": "README.md"},
+            })
+    print(json.dumps({
+        "type": "assistant",
+        "session_id": "claude-sess-123",
+        "message": {"id": f"msg_{t}", "role": "assistant", "content": content},
+    }, ensure_ascii=False), flush=True)
+
+result_str = f"Claude回覆: {stdin_text}"
+if use_u2028:
+    result_str = f"line1\u2028line2\u2029{stdin_text}"
 payload = {
     "type": "result",
     "is_error": False,
-    "result": f"Claude回覆: {stdin_text}",
+    "result": result_str,
     "session_id": "claude-sess-123",
     "duration_ms": 42,
-    "num_turns": 1,
+    "num_turns": turns,
 }
 if not omit_usage:
     payload["total_cost_usd"] = 0.01
@@ -105,7 +167,7 @@ if not omit_usage:
         "cache_read_input_tokens": 18000,
         "output_tokens": 450,
     }
-print(json.dumps(payload, ensure_ascii=False))
+print(json.dumps(payload, ensure_ascii=False), flush=True)
 `,
     "utf8",
   );
@@ -191,28 +253,101 @@ reply = f"Codex回覆: {stdin_text}"
 if mode != "skip_last_msg" and last_msg_path is not None:
     last_msg_path.write_text(reply, encoding="utf-8")
 
-print(json.dumps({
-    "type": "item.completed",
-    "item": {"id": "item-1", "type": "agent_message", "text": reply},
-}, ensure_ascii=False))
 omit_usage = os.environ.get("FAKE_CODEX_OMIT_USAGE", "0") == "1"
 multi_turn = os.environ.get("FAKE_CODEX_MULTI_TURN", "0") == "1"
-if omit_usage:
-    print(json.dumps({"type": "turn.completed"}))
-else:
+extra_turns = int(os.environ.get("FAKE_CODEX_TURNS", "1") or "1")
+tool_calls = int(os.environ.get("FAKE_CODEX_TOOL_CALLS", "0") or "0")
+turn_sleep_ms = float(os.environ.get("FAKE_CODEX_TURN_SLEEP_MS", "0") or "0")
+single_turn_tools = int(os.environ.get("FAKE_CODEX_SINGLE_TURN_TOOLS", "0") or "0")
+omit_item_id = os.environ.get("FAKE_CODEX_OMIT_ITEM_ID", "0") == "1"
+use_u2028 = os.environ.get("FAKE_CODEX_RESULT_U2028", "0") == "1"
+if use_u2028:
+    reply = f"Codex\u2028line2\u2029{stdin_text}"
+    if mode != "skip_last_msg" and last_msg_path is not None:
+        last_msg_path.write_text(reply, encoding="utf-8")
+
+if single_turn_tools > 0:
+    for k in range(single_turn_tools):
+        if turn_sleep_ms > 0:
+            time.sleep(turn_sleep_ms / 1000.0)
+        started_item = {"type": "command_execution"}
+        completed_item = {"type": "command_execution", "exit_code": 0}
+        if not omit_item_id:
+            started_item["id"] = f"st-{k}"
+            completed_item["id"] = f"st-{k}"
+        print(json.dumps({"type": "item.started", "item": started_item}, ensure_ascii=False), flush=True)
+        print(json.dumps({"type": "item.completed", "item": completed_item}, ensure_ascii=False), flush=True)
     print(json.dumps({
-        "type": "turn.completed",
-        "usage": {"input_tokens": 900, "cached_input_tokens": 5000, "output_tokens": 334},
-    }))
-    if multi_turn:
+        "type": "item.completed",
+        "item": {"id": "item-1", "type": "agent_message", "text": reply},
+    }, ensure_ascii=False), flush=True)
+    print(json.dumps({"type": "turn.completed"}), flush=True)
+elif extra_turns > 1:
+    for t in range(1, extra_turns + 1):
+        if turn_sleep_ms > 0:
+            time.sleep(turn_sleep_ms / 1000.0)
+        print(json.dumps({"type": "item.started", "item": {"id": f"cmd-{t}", "type": "command_execution"}}, ensure_ascii=False), flush=True)
+        print(json.dumps({"type": "item.completed", "item": {"id": f"cmd-{t}", "type": "command_execution", "exit_code": 0}}, ensure_ascii=False), flush=True)
+        if omit_usage:
+            print(json.dumps({"type": "turn.completed"}), flush=True)
+        else:
+            print(json.dumps({"type": "turn.completed", "usage": {"input_tokens": 100, "cached_input_tokens": 200, "output_tokens": 50}}), flush=True)
+    print(json.dumps({
+        "type": "item.completed",
+        "item": {"id": "item-1", "type": "agent_message", "text": reply},
+    }, ensure_ascii=False), flush=True)
+else:
+    for k in range(tool_calls):
+        print(json.dumps({"type": "item.started", "item": {"id": f"cmd-{k}", "type": "command_execution"}}, ensure_ascii=False), flush=True)
+        print(json.dumps({"type": "item.completed", "item": {"id": f"cmd-{k}", "type": "command_execution", "exit_code": 0}}, ensure_ascii=False), flush=True)
+    print(json.dumps({
+        "type": "item.completed",
+        "item": {"id": "item-1", "type": "agent_message", "text": reply},
+    }, ensure_ascii=False), flush=True)
+    if omit_usage:
+        print(json.dumps({"type": "turn.completed"}), flush=True)
+    else:
         print(json.dumps({
             "type": "turn.completed",
-            "usage": {"input_tokens": 100, "cached_input_tokens": 1000, "output_tokens": 66},
-        }))
+            "usage": {"input_tokens": 900, "cached_input_tokens": 5000, "output_tokens": 334},
+        }), flush=True)
+        if multi_turn:
+            print(json.dumps({
+                "type": "turn.completed",
+                "usage": {"input_tokens": 100, "cached_input_tokens": 1000, "output_tokens": 66},
+            }), flush=True)
 `,
     "utf8",
   );
   return wrapScript(dir, name, implPath);
+}
+
+function makeFakeClaudeConfig(dir) {
+  mkdirSync(path.join(dir, "cache", "model-catalog"), { recursive: true });
+  writeFileSync(path.join(dir, "settings.json"), JSON.stringify({ model: "opus" }), "utf8");
+  writeFileSync(
+    path.join(dir, "cache", "model-catalog", "test-cc.json"),
+    JSON.stringify({
+      version: 2,
+      catalog: {
+        surface: "cc",
+        config: {
+          id: "cc",
+          models: [
+            { id: "claude-opus-5-5", name: "Opus 5.5", section: "main" },
+            { id: "claude-fable-5-2", name: "Fable 5.2", section: "main" },
+            { id: "claude-sonnet-5-5", name: "Sonnet 5.5", section: "main" },
+            { id: "claude-haiku-5-5", name: "Haiku 5.5", section: "main" },
+            { id: "claude-fable-5-1", name: "Fable 5.1", section: "overflow" },
+            { id: "claude-opus-4-8", name: "Opus 4.8", section: "overflow" },
+            { id: "claude-sonnet-4-6", name: "Sonnet 4.6", section: "overflow" },
+          ],
+        },
+      },
+    }),
+    "utf8",
+  );
+  return dir;
 }
 
 function runWorker(args, { input, env = {} } = {}) {
@@ -222,6 +357,7 @@ function runWorker(args, { input, env = {} } = {}) {
     env: {
       ...process.env,
       PYTHONIOENCODING: "utf-8",
+      CLI_OFFLOAD_NO_HISTORY: "1",
       ...env,
     },
   });
@@ -339,11 +475,9 @@ test("--check handles auto dual-backend readiness, stderr ChatGPT auth, API key 
     assert.equal(JSON.parse(noneReady.stdout).ok, false);
 
     // Configured model & effort parsed from temporary Claude/Codex config dirs and resilient to malformed files
-    const claudeCfgDir = path.join(root, "claude-cfg");
+    const claudeCfgDir = makeFakeClaudeConfig(path.join(root, "claude-cfg"));
     const codexHomeDir = path.join(root, "codex-cfg");
-    mkdirSync(claudeCfgDir, { recursive: true });
     mkdirSync(codexHomeDir, { recursive: true });
-    writeFileSync(path.join(claudeCfgDir, "settings.json"), JSON.stringify({ model: "opus" }), "utf8");
     writeFileSync(
       path.join(codexHomeDir, "config.toml"),
       'model = "gpt-6.2-astra"\nmodel_reasoning_effort = "high"\n',
@@ -358,6 +492,8 @@ test("--check handles auto dual-backend readiness, stderr ChatGPT auth, API key 
           { slug: "gpt-6.10-sol", visibility: "list", priority: 2 },
           { slug: "gpt-7.0-sol", visibility: "hide", priority: 1 },
           { slug: "gpt-6.2-astra", visibility: "list", priority: 2 },
+          { slug: "gpt-6.1-terra", visibility: "list", priority: 3 },
+          { slug: "gpt-6-luna", visibility: "list", priority: 8 },
         ],
       }),
       "utf8",
@@ -376,15 +512,39 @@ test("--check handles auto dual-backend readiness, stderr ChatGPT auth, API key 
     assert.equal(configured.status, 0, configured.stderr);
     const cfgJson = JSON.parse(configured.stdout);
     assert.equal(cfgJson.backends.claude.configuredModel, "opus");
-    assert.equal(cfgJson.backends.claude.workerDefaultModel, "opus");
+    assert.deepEqual(cfgJson.backends.claude.resolvedModels, {
+      fable: "claude-fable-5.2",
+      opus: "claude-opus-5.5",
+      sonnet: "claude-sonnet-5.5",
+      haiku: "claude-haiku-5.5",
+    });
+    assert.deepEqual(cfgJson.backends.claude.profiles, {
+      fast: { model: "claude-sonnet-5.5", effort: "medium" },
+      balanced: { model: "claude-opus-5.5", effort: "medium" },
+      deep: { model: "claude-fable-5.2", effort: "high" },
+    });
+    assert.equal(cfgJson.backends.claude.workerDefaultModel, "claude-opus-5.5");
     assert.equal(cfgJson.backends.claude.workerDefaultEffort, "medium");
     assert.equal(cfgJson.backends.codex.configuredModel, "gpt-6.2-astra");
     assert.equal(cfgJson.backends.codex.configuredEffort, "high");
     assert.equal(cfgJson.backends.codex.latestSolModel, "gpt-6.10-sol");
-    assert.equal(cfgJson.backends.codex.workerDefaultModel, "gpt-6.10-sol");
+    assert.equal(cfgJson.backends.codex.latestAstraModel, "gpt-6.2-astra");
+    assert.deepEqual(cfgJson.backends.codex.resolvedModels, {
+      astra: "gpt-6.2-astra",
+      sol: "gpt-6.10-sol",
+      terra: "gpt-6.1-terra",
+      luna: "gpt-6-luna",
+    });
+    assert.deepEqual(cfgJson.backends.codex.profiles, {
+      fast: { model: "gpt-6.10-sol", effort: "medium" },
+      balanced: { model: "gpt-6.2-astra", effort: "medium" },
+      deep: { model: "gpt-6.2-astra", effort: "high" },
+    });
+    assert.equal(cfgJson.backends.codex.workerDefaultModel, "gpt-6.2-astra");
     assert.equal(cfgJson.backends.codex.workerDefaultEffort, "medium");
 
     writeFileSync(path.join(claudeCfgDir, "settings.json"), "{bad json", "utf8");
+    rmSync(path.join(claudeCfgDir, "cache"), { recursive: true, force: true });
     writeFileSync(path.join(codexHomeDir, "config.toml"), "invalid === toml", "utf8");
     rmSync(path.join(codexHomeDir, "models_cache.json"), { force: true });
     const malformed = runWorker(
@@ -401,9 +561,11 @@ test("--check handles auto dual-backend readiness, stderr ChatGPT auth, API key 
     assert.equal(malformed.status, 0, malformed.stderr);
     const malJson = JSON.parse(malformed.stdout);
     assert.equal(malJson.backends.claude.configuredModel, null);
+    assert.equal(malJson.backends.claude.workerDefaultModel, "opus");
     assert.equal(malJson.backends.codex.configuredModel, null);
     assert.equal(malJson.backends.codex.configuredEffort, null);
     assert.equal(malJson.backends.codex.latestSolModel, null);
+    assert.equal(malJson.backends.codex.latestAstraModel, null);
     assert.equal(malJson.backends.codex.workerDefaultModel, "default");
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -417,6 +579,7 @@ test("isolation modes and command flags work cleanly for both Claude and Codex",
     const codexBin = makeFakeCodex(path.join(root, "xbin"));
     const claudeTrace = path.join(root, "claude-trace.json");
     const codexTrace = path.join(root, "codex-trace.json");
+    const claudeCfg = makeFakeClaudeConfig(path.join(root, "claude-cfg"));
     const codexHome = path.join(root, "codex-home");
     const emptyCodexHome = path.join(root, "codex-empty");
     mkdirSync(codexHome, { recursive: true });
@@ -429,34 +592,62 @@ test("isolation modes and command flags work cleanly for both Claude and Codex",
           { slug: "gpt-6.2-sol", visibility: "list", priority: 1 },
           { slug: "gpt-6.10-sol", visibility: "list", priority: 2 },
           { slug: "gpt-7.0-sol", visibility: "hide", priority: 1 },
+          { slug: "gpt-6.2-astra", visibility: "list", priority: 2 },
+          { slug: "gpt-6.1-terra", visibility: "list", priority: 3 },
+          { slug: "gpt-6-luna", visibility: "list", priority: 8 },
         ],
       }),
       "utf8",
     );
 
-    // Claude cold defaults to opus + effort medium & never --bare
-    const cCold = runWorker(["--backend", "claude", "--claude-bin", claudeBin, "--mode", "cold", "--prompt", "cold"], {
-      env: { FAKE_CLAUDE_TRACE: claudeTrace },
+    // Claude cold defaults to balanced opus (claude-opus-5-5) + effort medium, isolated empty dir, --safe-mode, never --bare, skips --add-dir
+    const cCold = runWorker(["--backend", "claude", "--claude-bin", claudeBin, "--mode", "cold", "--cwd", repoRoot, "--add-dir", repoRoot, "--prompt", "cold"], {
+      env: { FAKE_CLAUDE_TRACE: claudeTrace, CLAUDE_CONFIG_DIR: claudeCfg },
     });
     assert.equal(cCold.status, 0, cCold.stderr);
     let trace = JSON.parse(readFileSync(claudeTrace, "utf8"));
     assert.ok(!trace.argv.includes("--bare"));
+    assert.ok(trace.argv.includes("--safe-mode"));
+    assert.ok(!trace.argv.includes("--add-dir"));
     assert.equal(trace.argv[trace.argv.indexOf("--tools") + 1], "");
-    assert.equal(trace.argv[trace.argv.indexOf("--model") + 1], "opus");
+    assert.equal(trace.argv[trace.argv.indexOf("--model") + 1], "claude-opus-5-5");
     assert.equal(trace.argv[trace.argv.indexOf("--effort") + 1], "medium");
+    assert.notEqual(path.resolve(trace.cwd), path.resolve(repoRoot));
+    assert.deepEqual(trace.cwd_entries, []);
+    assert.equal(runWorker(["--backend", "claude", "--claude-bin", claudeBin, "--mode", "cold", "--resume", "sess-1", "--prompt", "bad"]).status, 2);
 
-    // Claude readonly --allow-git-read + --model default + --effort default + --persist-session
+    // Claude default readonly uses --restricted + --strict-mcp-config + --permission-mode plan
+    const cRo = runWorker(
+      ["--backend", "claude", "--claude-bin", claudeBin, "--mode", "readonly", "--prompt", "ro"],
+      { env: { FAKE_CLAUDE_TRACE: claudeTrace } },
+    );
+    assert.equal(cRo.status, 0, cRo.stderr);
+    trace = JSON.parse(readFileSync(claudeTrace, "utf8"));
+    assert.ok(trace.argv.includes("--restricted"));
+    assert.ok(trace.argv.includes("--strict-mcp-config"));
+    assert.equal(trace.argv[trace.argv.indexOf("--permission-mode") + 1], "plan");
+    assert.equal(runWorker(["--backend", "claude", "--claude-bin", claudeBin, "--resume", "--dangerously-skip-permissions", "--prompt", "bad"]).status, 2);
+
+    // Claude readonly --allow-git-read retains --restricted + --strict-mcp-config, blocks --textconv, sets GIT_OPTIONAL_LOCKS=0
     const cGitRo = runWorker(
       ["--backend", "claude", "--claude-bin", claudeBin, "--mode", "readonly", "--allow-git-read", "--model", "default", "--effort", "default", "--persist-session", "--prompt", "diff"],
       { env: { FAKE_CLAUDE_TRACE: claudeTrace } },
     );
     assert.equal(cGitRo.status, 0, cGitRo.stderr);
     trace = JSON.parse(readFileSync(claudeTrace, "utf8"));
-    assert.ok(!trace.argv.includes("--restricted"));
+    assert.ok(trace.argv.includes("--restricted"));
+    assert.ok(trace.argv.includes("--strict-mcp-config"));
     assert.ok(!trace.argv.includes("--model"));
     assert.ok(!trace.argv.includes("--effort"));
     assert.ok(!trace.argv.includes("--no-session-persistence"));
     assert.ok(trace.argv.includes("--allowedTools"));
+    assert.match(trace.argv[trace.argv.indexOf("--allowedTools") + 1], /--no-ext-diff --no-textconv/);
+    assert.match(trace.argv[trace.argv.indexOf("--disallowedTools") + 1], /--output/);
+    assert.match(trace.argv[trace.argv.indexOf("--disallowedTools") + 1], /--textconv/);
+    assert.match(trace.argv[trace.argv.indexOf("--append-system-prompt") + 1], /--no-ext-diff --no-textconv/);
+    assert.equal(trace.git_config_count, "3");
+    assert.equal(trace.git_config_key_2, "core.hooksPath");
+    assert.equal(trace.git_optional_locks, "0");
 
     // Claude worktree
     const cWt = runWorker(
@@ -468,7 +659,7 @@ test("isolation modes and command flags work cleanly for both Claude and Codex",
     assert.equal(trace.argv[trace.argv.indexOf("--worktree") + 1], "feat-1");
     assert.equal(trace.argv[trace.argv.indexOf("--permission-mode") + 1], "acceptEdits");
 
-    // Codex cold uses empty temp directory, auto-resolves latest visible sol, and defaults effort to medium
+    // Codex cold uses empty temp directory, auto-resolves latest visible astra for balanced default, and sets effort medium
     const xCold = runWorker(
       ["--backend", "codex", "--codex-bin", codexBin, "--mode", "cold", "--cwd", repoRoot, "--prompt", "cold codex"],
       { env: { FAKE_CODEX_TRACE: codexTrace, CODEX_HOME: codexHome } },
@@ -479,19 +670,25 @@ test("isolation modes and command flags work cleanly for both Claude and Codex",
     assert.ok(trace.argv.includes("--ephemeral"));
     assert.ok(trace.argv.includes("--skip-git-repo-check"));
     assert.equal(trace.argv[trace.argv.indexOf("-s") + 1], "read-only");
-    assert.equal(trace.argv[trace.argv.indexOf("-m") + 1], "gpt-6.10-sol");
+    assert.equal(trace.argv[trace.argv.indexOf("-m") + 1], "gpt-6.2-astra");
     assert.ok(trace.argv.includes("model_reasoning_effort=medium"));
     assert.notEqual(path.resolve(trace.exec_cwd), path.resolve(repoRoot));
     assert.deepEqual(trace.exec_cwd_entries, []);
 
-    // Codex --model sol alias resolves to latest sol; --model default --effort default omits -m and -c
-    const xSolAlias = runWorker(
-      ["--backend", "codex", "--codex-bin", codexBin, "--model", "sol", "--prompt", "sol alias"],
-      { env: { FAKE_CODEX_TRACE: codexTrace, CODEX_HOME: codexHome } },
-    );
-    assert.equal(xSolAlias.status, 0, xSolAlias.stderr);
-    trace = JSON.parse(readFileSync(codexTrace, "utf8"));
-    assert.equal(trace.argv[trace.argv.indexOf("-m") + 1], "gpt-6.10-sol");
+    // Codex family aliases (sol, terra, luna); --model default --effort default omits -m and -c
+    for (const [alias, expectedSlug] of [
+      ["sol", "gpt-6.10-sol"],
+      ["terra", "gpt-6.1-terra"],
+      ["luna", "gpt-6-luna"],
+    ]) {
+      const xAlias = runWorker(
+        ["--backend", "codex", "--codex-bin", codexBin, "--model", alias, "--prompt", `${alias} alias`],
+        { env: { FAKE_CODEX_TRACE: codexTrace, CODEX_HOME: codexHome } },
+      );
+      assert.equal(xAlias.status, 0, xAlias.stderr);
+      trace = JSON.parse(readFileSync(codexTrace, "utf8"));
+      assert.equal(trace.argv[trace.argv.indexOf("-m") + 1], expectedSlug);
+    }
 
     const xOmit = runWorker(
       ["--backend", "codex", "--codex-bin", codexBin, "--model", "default", "--effort", "default", "--prompt", "omit"],
@@ -502,7 +699,7 @@ test("isolation modes and command flags work cleanly for both Claude and Codex",
     assert.ok(!trace.argv.includes("-m"));
     assert.ok(!trace.argv.includes("-c"));
 
-    // Codex worktree + --effort max -> xhigh + missing models_cache.json omits -m cleanly
+    // Codex worktree omits --ephemeral + passes --effort max verbatim + missing models_cache.json omits -m cleanly; ultra is Codex-only
     const xWt = runWorker(
       [
         "--backend", "codex", "--codex-bin", codexBin,
@@ -514,12 +711,21 @@ test("isolation modes and command flags work cleanly for both Claude and Codex",
     assert.equal(xWt.status, 0, xWt.stderr);
     trace = JSON.parse(readFileSync(codexTrace, "utf8"));
     assert.ok(trace.argv.includes("--worktree"));
+    assert.ok(!trace.argv.includes("--ephemeral"));
     assert.equal(trace.argv[trace.argv.indexOf("-s") + 1], "workspace-write");
-    assert.ok(trace.argv.includes("model_reasoning_effort=xhigh"));
+    assert.ok(trace.argv.includes("model_reasoning_effort=max"));
     assert.ok(!trace.argv.includes("-m"));
     assert.match(trace.stdin, /^\[Additional Instructions\]\nRule X\n\n\[Task\]\nwt task$/);
 
-    // Codex resume omits -C and -s
+    const xUltra = runWorker(
+      ["--backend", "codex", "--codex-bin", codexBin, "--effort", "ultra", "--prompt", "ultra"],
+      { env: { FAKE_CODEX_TRACE: codexTrace, CODEX_HOME: codexHome } },
+    );
+    assert.equal(xUltra.status, 0, xUltra.stderr);
+    assert.ok(JSON.parse(readFileSync(codexTrace, "utf8")).argv.includes("model_reasoning_effort=ultra"));
+    assert.equal(runWorker(["--backend", "claude", "--claude-bin", claudeBin, "--effort", "ultra", "--prompt", "bad"]).status, 2);
+
+    // Codex resume enforces unquoted sandbox_mode matching --mode, separates resume ID with '--', and rejects cold/worktree/flag-IDs
     const xResume = runWorker(
       ["--backend", "codex", "--codex-bin", codexBin, "--cwd", repoRoot, "--resume", "thread-99", "--prompt", "follow up"],
       { env: { FAKE_CODEX_TRACE: codexTrace } },
@@ -530,7 +736,20 @@ test("isolation modes and command flags work cleanly for both Claude and Codex",
     assert.equal(trace.argv[1], "resume");
     assert.ok(!trace.argv.includes("-C"));
     assert.ok(!trace.argv.includes("-s"));
-    assert.ok(trace.argv.includes("thread-99"));
+    assert.ok(trace.argv.includes("sandbox_mode=read-only"));
+    const dashIdx = trace.argv.indexOf("--");
+    assert.ok(dashIdx !== -1 && trace.argv[dashIdx + 1] === "thread-99");
+
+    const xResumeEdit = runWorker(
+      ["--backend", "codex", "--codex-bin", codexBin, "--mode", "edit", "--resume", "thread-99", "--prompt", "edit"],
+      { env: { FAKE_CODEX_TRACE: codexTrace } },
+    );
+    assert.equal(xResumeEdit.status, 0, xResumeEdit.stderr);
+    trace = JSON.parse(readFileSync(codexTrace, "utf8"));
+    assert.ok(trace.argv.includes("sandbox_mode=workspace-write"));
+    assert.equal(runWorker(["--backend", "codex", "--codex-bin", codexBin, "--mode", "cold", "--resume", "thread-99", "--prompt", "bad"]).status, 2);
+    assert.equal(runWorker(["--backend", "codex", "--codex-bin", codexBin, "--mode", "worktree", "--worktree-name", "wt-1", "--resume", "thread-99", "--prompt", "bad"]).status, 2);
+    assert.equal(runWorker(["--backend", "codex", "--codex-bin", codexBin, "--resume", "--dangerously-bypass-approvals-and-sandbox", "--prompt", "bad"]).status, 2);
 
     // Invalid worktree rejected with exit 2
     assert.equal(runWorker(["--backend", "codex", "--codex-bin", codexBin, "--mode", "worktree", "--prompt", "bad"]).status, 2);
@@ -603,6 +822,7 @@ function spawnWorkerAsync(args, { env = {} } = {}) {
       env: {
         ...process.env,
         PYTHONIOENCODING: "utf-8",
+        CLI_OFFLOAD_NO_HISTORY: "1",
         ...env,
       },
       stdio: ["ignore", "pipe", "pipe"],
@@ -687,6 +907,7 @@ test("per-backend concurrency lock serializes same provider, allows cross-provid
     assert.equal(waiterRes.status, 124, waiterRes.stderr);
     const waiterJson = JSON.parse(waiterRes.stdout);
     assert.equal(waiterJson.ok, false);
+    assert.equal(waiterJson.duration_ms, null);
     assert.match(waiterJson.stderr, /concurrency lock/);
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -774,6 +995,587 @@ test("cost and token usage dashboard formats cleanly for Claude, Codex, multi-tu
     );
     assert.equal(xNoUsageJson.status, 0, xNoUsageJson.stderr);
     assert.equal(JSON.parse(xNoUsageJson.stdout).usage, null);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("streaming heartbeat, tool_calls counting, and --max-turns guard work for Claude and Codex", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "cli-offload-stream-"));
+  try {
+    const claudeBin = makeFakeClaude(path.join(root, "cbin"));
+    const codexBin = makeFakeCodex(path.join(root, "xbin"));
+
+    // 1) Claude streaming heartbeat + tool_calls count
+    const cHeartbeat = runWorker(
+      ["--backend", "claude", "--claude-bin", claudeBin, "--progress-interval", "0.1", "--prompt", "hb"],
+      { env: { FAKE_CLAUDE_TURNS: "3", FAKE_CLAUDE_TURN_SLEEP_MS: "120" } },
+    );
+    assert.equal(cHeartbeat.status, 0, cHeartbeat.stderr);
+    assert.match(cHeartbeat.stderr, /\[cli-worker\] progress backend=claude elapsed=\d+s turns=\d+ tools=\d+ last_tool=/);
+    assert.match(cHeartbeat.stderr, /tools=2/);
+
+    // 2) Claude --max-turns exits 125 cleanly
+    const cCap = runWorker(
+      ["--backend", "claude", "--claude-bin", claudeBin, "--max-turns", "2", "--format", "json", "--prompt", "loop"],
+      { env: { FAKE_CLAUDE_TURNS: "5", FAKE_CLAUDE_TURN_SLEEP_MS: "50" } },
+    );
+    assert.equal(cCap.status, 125, cCap.stderr);
+    const cCapJson = JSON.parse(cCap.stdout);
+    assert.equal(cCapJson.ok, false);
+    assert.match(cCapJson.stderr, /--max-turns=2/);
+
+    // 3) Codex tool_calls count + --max-turns exits 125 cleanly
+    const xTools = runWorker(
+      ["--backend", "codex", "--codex-bin", codexBin, "--format", "json", "--prompt", "tools"],
+      { env: { FAKE_CODEX_TOOL_CALLS: "3" } },
+    );
+    assert.equal(xTools.status, 0, xTools.stderr);
+    assert.equal(JSON.parse(xTools.stdout).tool_calls, 3);
+
+    const xCap = runWorker(
+      ["--backend", "codex", "--codex-bin", codexBin, "--max-turns", "2", "--format", "json", "--prompt", "loop"],
+      { env: { FAKE_CODEX_TURNS: "5", FAKE_CODEX_TURN_SLEEP_MS: "50" } },
+    );
+    assert.equal(xCap.status, 125, xCap.stderr);
+    const xCapJson = JSON.parse(xCap.stdout);
+    assert.equal(xCapJson.ok, false);
+    assert.match(xCapJson.stderr, /--max-turns=2/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("--scan-size filters excluded dirs, binaries, lockfiles, and large files to recommend direct vs offload", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "cli-offload-scan-"));
+  try {
+    const smallRepo = path.join(root, "small");
+    mkdirSync(path.join(smallRepo, "src"), { recursive: true });
+    mkdirSync(path.join(smallRepo, "node_modules", "pkg"), { recursive: true });
+    writeFileSync(path.join(smallRepo, "src", "main.py"), "print('hi')\n", "utf8");
+    writeFileSync(path.join(smallRepo, "package-lock.json"), "x".repeat(600 * 1024), "utf8");
+    writeFileSync(path.join(smallRepo, "node_modules", "pkg", "index.js"), "y".repeat(600 * 1024), "utf8");
+    writeFileSync(path.join(smallRepo, "src", "image.bin"), Buffer.from([0, 1, 2, 3, 4]));
+    writeFileSync(path.join(smallRepo, "src", "giant.txt"), "z".repeat(300 * 1024), "utf8");
+
+    const smallRes = runWorker(["--scan-size", "--cwd", smallRepo]);
+    assert.equal(smallRes.status, 0, smallRes.stderr);
+    const smallJson = JSON.parse(smallRes.stdout);
+    assert.equal(smallJson.effectiveFiles, 1);
+    assert.equal(smallJson.skippedBinaryFiles, 1);
+    assert.equal(smallJson.skippedLargeFiles, 1);
+    assert.equal(smallJson.recommended, "gemini_direct");
+
+    const largeRepo = path.join(root, "large");
+    mkdirSync(path.join(largeRepo, "src"), { recursive: true });
+    for (let i = 0; i < 6; i++) {
+      writeFileSync(path.join(largeRepo, "src", `mod_${i}.py`), "a".repeat(100 * 1024), "utf8");
+    }
+    const largeRes = runWorker(["--scan-size", "--cwd", largeRepo]);
+    assert.equal(largeRes.status, 0, largeRes.stderr);
+    const largeJson = JSON.parse(largeRes.stdout);
+    assert.equal(largeJson.effectiveFiles, 6);
+    assert.equal(largeJson.recommended, "cli_offload");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("--profile resolves fast, balanced, and deep tiers while explicit --model and --effort override", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "cli-offload-profile-"));
+  try {
+    const claudeBin = makeFakeClaude(path.join(root, "cbin"));
+    const codexBin = makeFakeCodex(path.join(root, "xbin"));
+    const claudeTrace = path.join(root, "claude-trace.json");
+    const codexTrace = path.join(root, "codex-trace.json");
+    const claudeCfg = makeFakeClaudeConfig(path.join(root, "claude-cfg"));
+    const emptyClaudeCfg = path.join(root, "claude-empty");
+    const codexHome = path.join(root, "codex-home");
+    mkdirSync(emptyClaudeCfg, { recursive: true });
+    mkdirSync(codexHome, { recursive: true });
+    writeFileSync(
+      path.join(codexHome, "models_cache.json"),
+      JSON.stringify({
+        models: [
+          { slug: "gpt-6.2-sol", visibility: "list", priority: 1 },
+          { slug: "gpt-6.2-astra", visibility: "list", priority: 2 },
+        ],
+      }),
+      "utf8",
+    );
+
+    const cFast = runWorker(
+      ["--backend", "claude", "--claude-bin", claudeBin, "--profile", "fast", "--format", "json", "--prompt", "fast"],
+      { env: { FAKE_CLAUDE_TRACE: claudeTrace, CLAUDE_CONFIG_DIR: claudeCfg } },
+    );
+    assert.equal(cFast.status, 0, cFast.stderr);
+    let trace = JSON.parse(readFileSync(claudeTrace, "utf8"));
+    assert.equal(trace.argv[trace.argv.indexOf("--model") + 1], "claude-sonnet-5-5");
+    assert.equal(trace.argv[trace.argv.indexOf("--effort") + 1], "medium");
+    assert.equal(JSON.parse(cFast.stdout).model, "claude-sonnet-5.5");
+    assert.equal(JSON.parse(cFast.stdout).effort, "medium");
+
+    const cBal = runWorker(
+      ["--backend", "claude", "--claude-bin", claudeBin, "--profile", "balanced", "--format", "json", "--prompt", "bal"],
+      { env: { FAKE_CLAUDE_TRACE: claudeTrace, CLAUDE_CONFIG_DIR: claudeCfg } },
+    );
+    assert.equal(cBal.status, 0, cBal.stderr);
+    trace = JSON.parse(readFileSync(claudeTrace, "utf8"));
+    assert.equal(trace.argv[trace.argv.indexOf("--model") + 1], "claude-opus-5-5");
+    assert.equal(trace.argv[trace.argv.indexOf("--effort") + 1], "medium");
+    assert.equal(JSON.parse(cBal.stdout).model, "claude-opus-5.5");
+
+    const cDeep = runWorker(
+      ["--backend", "claude", "--claude-bin", claudeBin, "--profile", "deep", "--format", "json", "--prompt", "deep"],
+      { env: { FAKE_CLAUDE_TRACE: claudeTrace, CLAUDE_CONFIG_DIR: claudeCfg } },
+    );
+    assert.equal(cDeep.status, 0, cDeep.stderr);
+    trace = JSON.parse(readFileSync(claudeTrace, "utf8"));
+    assert.equal(trace.argv[trace.argv.indexOf("--model") + 1], "claude-fable-5-2");
+    assert.equal(trace.argv[trace.argv.indexOf("--effort") + 1], "high");
+    assert.equal(JSON.parse(cDeep.stdout).model, "claude-fable-5.2");
+    assert.equal(JSON.parse(cDeep.stdout).effort, "high");
+
+    // Dotted explicit input (claude-fable-5.2) normalizes to CLI hyphenated ID while displaying dotted version
+    const cDot = runWorker(
+      ["--backend", "claude", "--claude-bin", claudeBin, "--model", "claude-fable-5.2", "--format", "json", "--prompt", "dot"],
+      { env: { FAKE_CLAUDE_TRACE: claudeTrace, CLAUDE_CONFIG_DIR: emptyClaudeCfg } },
+    );
+    assert.equal(cDot.status, 0, cDot.stderr);
+    trace = JSON.parse(readFileSync(claudeTrace, "utf8"));
+    assert.equal(trace.argv[trace.argv.indexOf("--model") + 1], "claude-fable-5-2");
+    assert.equal(JSON.parse(cDot.stdout).model, "claude-fable-5.2");
+
+    // Empty catalog falls back to family alias and displays live stream resolved model in unified format
+    const cRuntime = runWorker(
+      ["--backend", "claude", "--claude-bin", claudeBin, "--profile", "deep", "--format", "text", "--prompt", "runtime"],
+      {
+        env: {
+          FAKE_CLAUDE_TRACE: claudeTrace,
+          CLAUDE_CONFIG_DIR: emptyClaudeCfg,
+          FAKE_CLAUDE_STREAM_MODEL: "claude-fable-5-2",
+        },
+      },
+    );
+    assert.equal(cRuntime.status, 0, cRuntime.stderr);
+    trace = JSON.parse(readFileSync(claudeTrace, "utf8"));
+    assert.equal(trace.argv[trace.argv.indexOf("--model") + 1], "fable");
+    assert.match(cRuntime.stderr, /model=claude-fable-5\.2 effort=high/);
+
+    const cDeepOverride = runWorker(
+      ["--backend", "claude", "--claude-bin", claudeBin, "--profile", "deep", "--model", "haiku", "--prompt", "deep-haiku"],
+      { env: { FAKE_CLAUDE_TRACE: claudeTrace, CLAUDE_CONFIG_DIR: claudeCfg } },
+    );
+    assert.equal(cDeepOverride.status, 0, cDeepOverride.stderr);
+    trace = JSON.parse(readFileSync(claudeTrace, "utf8"));
+    assert.equal(trace.argv[trace.argv.indexOf("--model") + 1], "claude-haiku-5-5");
+    assert.equal(trace.argv[trace.argv.indexOf("--effort") + 1], "high");
+
+    const xFast = runWorker(
+      ["--backend", "codex", "--codex-bin", codexBin, "--profile", "fast", "--format", "json", "--prompt", "fast"],
+      { env: { FAKE_CODEX_TRACE: codexTrace, CODEX_HOME: codexHome } },
+    );
+    assert.equal(xFast.status, 0, xFast.stderr);
+    trace = JSON.parse(readFileSync(codexTrace, "utf8"));
+    assert.equal(trace.argv[trace.argv.indexOf("-m") + 1], "gpt-6.2-sol");
+    assert.ok(trace.argv.includes("model_reasoning_effort=medium"));
+    assert.equal(JSON.parse(xFast.stdout).model, "gpt-6.2-sol");
+
+    const xBalanced = runWorker(
+      ["--backend", "codex", "--codex-bin", codexBin, "--profile", "balanced", "--format", "json", "--prompt", "balanced"],
+      { env: { FAKE_CODEX_TRACE: codexTrace, CODEX_HOME: codexHome } },
+    );
+    assert.equal(xBalanced.status, 0, xBalanced.stderr);
+    trace = JSON.parse(readFileSync(codexTrace, "utf8"));
+    assert.equal(trace.argv[trace.argv.indexOf("-m") + 1], "gpt-6.2-astra");
+    assert.ok(trace.argv.includes("model_reasoning_effort=medium"));
+
+    const xDeep = runWorker(
+      ["--backend", "codex", "--codex-bin", codexBin, "--profile", "deep", "--format", "json", "--prompt", "deep"],
+      { env: { FAKE_CODEX_TRACE: codexTrace, CODEX_HOME: codexHome } },
+    );
+    assert.equal(xDeep.status, 0, xDeep.stderr);
+    trace = JSON.parse(readFileSync(codexTrace, "utf8"));
+    assert.equal(trace.argv[trace.argv.indexOf("-m") + 1], "gpt-6.2-astra");
+    assert.ok(trace.argv.includes("model_reasoning_effort=high"));
+    assert.equal(JSON.parse(xDeep.stdout).model, "gpt-6.2-astra");
+    assert.equal(JSON.parse(xDeep.stdout).effort, "high");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("history ledger records metadata without prompt/result text and --stats summarizes accurately", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "cli-offload-history-"));
+  try {
+    const claudeBin = makeFakeClaude(path.join(root, "cbin"));
+    const codexBin = makeFakeCodex(path.join(root, "xbin"));
+    const historyFile = path.join(root, "history.jsonl");
+    const secretPrompt = "SECRET_PROMPT_SHOULD_NOT_BE_SAVED";
+
+    const r1 = runWorker(
+      ["--backend", "claude", "--claude-bin", claudeBin, "--history-file", historyFile, "--prompt", secretPrompt],
+      { env: { CLI_OFFLOAD_NO_HISTORY: "0" } },
+    );
+    assert.equal(r1.status, 0, r1.stderr);
+
+    const r2 = runWorker(
+      ["--backend", "codex", "--codex-bin", codexBin, "--history-file", historyFile, "--prompt", secretPrompt],
+      { env: { CLI_OFFLOAD_NO_HISTORY: "0" } },
+    );
+    assert.equal(r2.status, 0, r2.stderr);
+
+    // --no-history prevents appending
+    const r3 = runWorker(
+      ["--backend", "claude", "--claude-bin", claudeBin, "--history-file", historyFile, "--no-history", "--prompt", "skip"],
+      { env: { CLI_OFFLOAD_NO_HISTORY: "0" } },
+    );
+    assert.equal(r3.status, 0, r3.stderr);
+
+    const rawHistory = readFileSync(historyFile, "utf8");
+    assert.ok(!rawHistory.includes(secretPrompt), "History ledger must not contain prompt or result text");
+    // Append a malformed line to verify resilience
+    writeFileSync(historyFile, `${rawHistory}{broken json\n`, "utf8");
+
+    const statsJsonRes = runWorker(["--stats", "--history-file", historyFile, "--format", "json"]);
+    assert.equal(statsJsonRes.status, 0, statsJsonRes.stderr);
+    const stats = JSON.parse(statsJsonRes.stdout);
+    assert.equal(stats.totals.runs, 2);
+    assert.equal(stats.totals.okRuns, 2);
+    assert.equal(stats.totals.totalCostUsd, 0.01);
+    assert.equal(stats.totals.inputTokens, 1020);
+    assert.equal(stats.totals.cacheReadTokens, 23000);
+    assert.equal(stats.byBackend.claude.runs, 1);
+    assert.equal(stats.byBackend.codex.runs, 1);
+
+    const statsTextRes = runWorker(["--stats", "--history-file", historyFile]);
+    assert.equal(statsTextRes.status, 0, statsTextRes.stderr);
+    assert.match(statsTextRes.stdout, /Total: runs=2 ok=2 fail=0/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("worktree inspection and --cleanup-worktree safely manage secondary worktrees and protect main", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "cli-offload-wt-"));
+  const repo = path.join(root, "repo");
+  try {
+    mkdirSync(repo, { recursive: true });
+    const git = (...args) => spawnSync("git", ["-C", repo, ...args], { encoding: "utf8" });
+    assert.equal(git("init", "--quiet").status, 0);
+    assert.equal(git("config", "user.email", "test@example.com").status, 0);
+    assert.equal(git("config", "user.name", "Test").status, 0);
+    writeFileSync(path.join(repo, "app.txt"), "v1\n", "utf8");
+    assert.equal(git("add", ".").status, 0);
+    assert.equal(git("commit", "-m", "init", "--quiet").status, 0);
+
+    const wtDir = path.join(root, "wt-feat");
+    assert.equal(git("worktree", "add", "-b", "feat/wt-test", wtDir).status, 0);
+    writeFileSync(path.join(wtDir, "app.txt"), "v2\n", "utf8");
+
+    const listRes = runWorker(["--list-worktrees", "--cwd", repo, "--format", "json"]);
+    assert.equal(listRes.status, 0, listRes.stderr);
+    const listJson = JSON.parse(listRes.stdout);
+    assert.equal(listJson.worktrees.length, 1);
+    assert.equal(listJson.worktrees[0].branch, "feat/wt-test");
+    assert.equal(listJson.worktrees[0].dirty, true);
+
+    // Refuse removing main worktree
+    const refuseMain = runWorker(["--cleanup-worktree", repo, "--cwd", repo]);
+    assert.equal(refuseMain.status, 2);
+    assert.match(refuseMain.stderr, /main git worktree/);
+
+    // Clean up dirty secondary worktree with --force
+    const cleanRes = runWorker(["--cleanup-worktree", "feat/wt-test", "--force", "--cwd", repo, "--format", "json"]);
+    assert.equal(cleanRes.status, 0, cleanRes.stderr);
+    assert.equal(JSON.parse(cleanRes.stdout).ok, true);
+
+    const afterList = runWorker(["--list-worktrees", "--cwd", repo, "--format", "json"]);
+    assert.equal(JSON.parse(afterList.stdout).worktrees.length, 0);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("--smoke-test probes ready backends and writes no history", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "cli-offload-smoke-"));
+  try {
+    const claudeBin = makeFakeClaude(path.join(root, "cbin"));
+    const codexBin = makeFakeCodex(path.join(root, "xbin"));
+    const historyFile = path.join(root, "smoke-history.jsonl");
+
+    const smokeJson = runWorker(
+      [
+        "--smoke-test",
+        "--backend", "auto",
+        "--claude-bin", claudeBin,
+        "--codex-bin", codexBin,
+        "--history-file", historyFile,
+        "--format", "json",
+      ],
+      { env: { CLI_OFFLOAD_NO_HISTORY: "0" } },
+    );
+    assert.equal(smokeJson.status, 0, smokeJson.stderr);
+    const parsed = JSON.parse(smokeJson.stdout);
+    assert.equal(parsed.ok, true);
+    assert.equal(parsed.results.claude.ok, true);
+    assert.equal(parsed.results.claude.usageParsed, true);
+    assert.equal(parsed.results.codex.ok, true);
+    assert.equal(parsed.results.codex.usageParsed, true);
+    assert.throws(() => readFileSync(historyFile, "utf8"));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("cross-review fixes: message.id dedup, codex tool-step cap, U+2028 NDJSON, BatBadBut, pipe-holder, worktree exact match, and stats", async () => {
+  const root = mkdtempSync(path.join(tmpdir(), "cli-offload-fixes-"));
+  try {
+    const claudeBin = makeFakeClaude(path.join(root, "cbin"));
+    const codexBin = makeFakeCodex(path.join(root, "xbin"));
+
+    // 1) Claude split assistant events sharing message.id count as 1 turn (does not false-trip --max-turns 2)
+    const cDedup = runWorker(
+      ["--backend", "claude", "--claude-bin", claudeBin, "--max-turns", "2", "--format", "json", "--prompt", "dedup"],
+      { env: { FAKE_CLAUDE_TURNS: "2", FAKE_CLAUDE_SPLIT_BLOCKS: "1" } },
+    );
+    assert.equal(cDedup.status, 0, cDedup.stderr);
+    assert.equal(JSON.parse(cDedup.stdout).ok, true);
+
+    // 2) Codex tool-step caps: --max-tool-calls exact enforcement, --max-turns 3x safety cap, and missing item.id non-double-count
+    const xToolCap = runWorker(
+      ["--backend", "codex", "--codex-bin", codexBin, "--max-tool-calls", "2", "--format", "json", "--prompt", "runaway"],
+      { env: { FAKE_CODEX_SINGLE_TURN_TOOLS: "5", FAKE_CODEX_TURN_SLEEP_MS: "50" } },
+    );
+    assert.equal(xToolCap.status, 125, xToolCap.stderr);
+    assert.match(JSON.parse(xToolCap.stdout).stderr, /--max-tool-calls=2/);
+
+    const xNormalSweep = runWorker(
+      ["--backend", "codex", "--codex-bin", codexBin, "--max-turns", "2", "--format", "json", "--prompt", "normal"],
+      { env: { FAKE_CODEX_SINGLE_TURN_TOOLS: "4", FAKE_CODEX_TURN_SLEEP_MS: "10" } },
+    );
+    assert.equal(xNormalSweep.status, 0, xNormalSweep.stderr);
+    assert.equal(JSON.parse(xNormalSweep.stdout).ok, true);
+
+    const xSafetyCap = runWorker(
+      ["--backend", "codex", "--codex-bin", codexBin, "--max-turns", "2", "--format", "json", "--prompt", "safety-cap"],
+      { env: { FAKE_CODEX_SINGLE_TURN_TOOLS: "7", FAKE_CODEX_TURN_SLEEP_MS: "50" } },
+    );
+    assert.equal(xSafetyCap.status, 125, xSafetyCap.stderr);
+    assert.match(JSON.parse(xSafetyCap.stdout).stderr, /tool-step safety cap=6/);
+
+    const xNoId = runWorker(
+      ["--backend", "codex", "--codex-bin", codexBin, "--max-tool-calls", "2", "--format", "json", "--prompt", "no-id"],
+      { env: { FAKE_CODEX_SINGLE_TURN_TOOLS: "2", FAKE_CODEX_OMIT_ITEM_ID: "1" } },
+    );
+    assert.equal(xNoId.status, 0, xNoId.stderr);
+    assert.equal(JSON.parse(xNoId.stdout).ok, true);
+
+    // 3) Literal U+2028 / U+2029 inside JSON does not corrupt Claude or Codex NDJSON parsing
+    const cU2028 = runWorker(
+      ["--backend", "claude", "--claude-bin", claudeBin, "--format", "json", "--prompt", "u2028"],
+      { env: { FAKE_CLAUDE_RESULT_U2028: "1" } },
+    );
+    assert.equal(cU2028.status, 0, cU2028.stderr);
+    assert.match(JSON.parse(cU2028.stdout).result, /\u2028.*\u2029/);
+
+    const xU2028 = runWorker(
+      ["--backend", "codex", "--codex-bin", codexBin, "--format", "json", "--prompt", "u2028"],
+      { env: { FAKE_CODEX_MODE: "skip_last_msg", FAKE_CODEX_RESULT_U2028: "1" } },
+    );
+    assert.equal(xU2028.status, 0, xU2028.stderr);
+    assert.match(JSON.parse(xU2028.stdout).result, /\u2028.*\u2029/);
+
+    // 4) Windows .cmd BatBadBut metacharacter guard rejects &, quotes, and unsafe cmd[0] binary path
+    if (process.platform === "win32") {
+      const batRes = runWorker([
+        "--backend", "claude", "--claude-bin", claudeBin,
+        "--append-system-prompt", "ok & whoami", "--prompt", "hi",
+      ]);
+      assert.equal(batRes.status, 2);
+      assert.match(batRes.stderr, /shell metacharacters/);
+
+      const quoteRes = runWorker([
+        "--backend", "claude", "--claude-bin", claudeBin,
+        "--append-system-prompt", 'hello "quoted"', "--prompt", "hi",
+      ]);
+      assert.equal(quoteRes.status, 2);
+      assert.match(quoteRes.stderr, /shell metacharacters/);
+
+      const badDir = path.join(root, "dir&bad");
+      const badCmd = makeFakeClaude(badDir);
+      const binRes = runWorker([
+        "--backend", "claude", "--claude-bin", badCmd, "--prompt", "hi",
+      ]);
+      assert.equal(binRes.status, 2);
+      assert.match(binRes.stderr, /shell metacharacters/);
+    }
+
+    // 5) Exited main process with 5s pipe-holder finishes fast (<4s) even if main exits just before 2s deadline
+    const bgStart = Date.now();
+    const bgPipe = runWorker(
+      ["--backend", "claude", "--claude-bin", claudeBin, "--timeout", "2", "--format", "json", "--prompt", "bg"],
+      { env: { FAKE_CLAUDE_SPAWN_BG_PIPE: "1", FAKE_BG_PIPE_SLEEP_S: "5.0" } },
+    );
+    const bgElapsedMs = Date.now() - bgStart;
+    assert.equal(bgPipe.status, 0, bgPipe.stderr);
+    assert.equal(JSON.parse(bgPipe.stdout).ok, true);
+    assert.ok(bgElapsedMs < 4000, `Expected pipe-holder exit <4s, took ${bgElapsedMs}ms`);
+
+    const bgNearDeadlineStart = Date.now();
+    const bgNearDeadline = runWorker(
+      ["--backend", "claude", "--claude-bin", claudeBin, "--timeout", "2", "--format", "json", "--prompt", "bg2"],
+      { env: { FAKE_CLAUDE_SPAWN_BG_PIPE: "1", FAKE_BG_PIPE_SLEEP_S: "5.0", FAKE_SLEEP_MS: "1300" } },
+    );
+    const bgNearMs = Date.now() - bgNearDeadlineStart;
+    assert.equal(bgNearDeadline.status, 0, bgNearDeadline.stderr);
+    assert.equal(JSON.parse(bgNearDeadline.stdout).ok, true);
+    assert.ok(bgNearMs < 4000, `Expected near-deadline pipe-holder exit <4s without 124, took ${bgNearMs}ms`);
+
+    // 6) Timeout (including cold mode temp-dir cleanup) records duration_ms, excludes nulls from avgDurationMs, locks history safely
+    const histFile = path.join(root, "hist.jsonl");
+    writeFileSync(histFile, JSON.stringify({ ts: "2026-12-04T00:00:00Z", backend: "claude", ok: true, duration_ms: null }) + "\n", "utf8");
+    const [p1, p2] = await Promise.all([
+      spawnWorkerAsync(
+        ["--backend", "claude", "--claude-bin", claudeBin, "--history-file", histFile, "--prompt", "p1"],
+        { env: { CLI_OFFLOAD_NO_HISTORY: "0" } },
+      ),
+      spawnWorkerAsync(
+        ["--backend", "codex", "--codex-bin", codexBin, "--history-file", histFile, "--prompt", "p2"],
+        { env: { CLI_OFFLOAD_NO_HISTORY: "0" } },
+      ),
+    ]);
+    assert.equal(p1.status, 0, p1.stderr);
+    assert.equal(p2.status, 0, p2.stderr);
+
+    const coldToRes = runWorker(
+      ["--backend", "claude", "--claude-bin", claudeBin, "--mode", "cold", "--timeout", "1", "--history-file", histFile, "--format", "json", "--prompt", "cold-slow"],
+      { env: { CLI_OFFLOAD_NO_HISTORY: "0", FAKE_SLEEP_MS: "3000" } },
+    );
+    assert.equal(coldToRes.status, 124, coldToRes.stderr);
+    assert.equal(typeof JSON.parse(coldToRes.stdout).duration_ms, "number");
+
+    const histLines = readFileSync(histFile, "utf8").trim().split("\n");
+    assert.equal(histLines.length, 4);
+    const timeoutRec = JSON.parse(histLines[3]);
+    assert.equal(timeoutRec.exit_code, 124);
+    assert.ok(typeof timeoutRec.duration_ms === "number" && timeoutRec.duration_ms >= 900);
+
+    const validDurs = histLines.map((l) => JSON.parse(l).duration_ms).filter((d) => typeof d === "number");
+    assert.equal(validDurs.length, 3);
+    const sumDurs = validDurs.reduce((a, b) => a + b, 0);
+    const expectedAvg = Math.floor(sumDurs / validDurs.length);
+    const buggyAllAvg = Math.floor(sumDurs / histLines.length);
+    const statsJson = JSON.parse(runWorker(["--stats", "--days", "0", "--history-file", histFile, "--format", "json"]).stdout);
+    assert.equal(statsJson.totals.runs, 4);
+    assert.equal(statsJson.totals.avgDurationMs, expectedAvg);
+    assert.notEqual(statsJson.totals.avgDurationMs, buggyAllAvg);
+
+    // 7) Python direct probes for taskkill path, _find_created_worktree priority, and pre-3.12 Windows junction fallback
+    const probe = `
+import json, pathlib, sys
+from types import SimpleNamespace
+sys.path.insert(0, ${JSON.stringify(path.dirname(workerScript))})
+import cli_worker
+
+taskkill_path = cli_worker._windows_taskkill_path()
+
+# Stub _list_git_worktrees to test exact-match and ambiguity handling
+orig = cli_worker._list_git_worktrees
+orig_inspect = cli_worker._inspect_worktree_summary
+orig_os_name = cli_worker.os.name
+try:
+    # Substring false match 'fix' vs 'fix-auth' must return None
+    cli_worker._list_git_worktrees = lambda cwd: [
+        {"path": "/repo", "branch": "main", "is_main": True},
+        {"path": "/wt-fix-auth", "branch": "fix-auth", "is_main": False},
+    ]
+    sub_miss = cli_worker._find_created_worktree("/repo", {"/repo", "/wt-fix-auth"}, "fix")
+
+    # Concurrent two new worktrees with unmatched name returns None instead of guessing
+    cli_worker._list_git_worktrees = lambda cwd: [
+        {"path": "/repo", "branch": "main", "is_main": True},
+        {"path": "/wt-other", "branch": "other", "is_main": False},
+        {"path": "/wt-another", "branch": "another", "is_main": False},
+    ]
+    ambig = cli_worker._find_created_worktree("/repo", {"/repo"}, "wanted")
+
+    # Pre-existing exact-named worktree beats 1 concurrent unrelated new worktree
+    cli_worker._list_git_worktrees = lambda cwd: [
+        {"path": "/repo", "branch": "main", "is_main": True},
+        {"path": "/wt-unrelated", "branch": "unrelated", "is_main": False},
+        {"path": "/repo/.claude/worktrees/wanted", "branch": "worktree-wanted", "is_main": False},
+    ]
+    cli_worker._inspect_worktree_summary = lambda p, b: {"path": str(p), "branch": b}
+    preexisting_wins = cli_worker._find_created_worktree(
+        "/repo", {"/repo", "/repo/.claude/worktrees/wanted"}, "wanted"
+    )
+
+    # allow_unmatched_single=False returns None when 1 unrelated new worktree exists
+    cli_worker._list_git_worktrees = lambda cwd: [
+        {"path": "/repo", "branch": "main", "is_main": True},
+        {"path": "/wt-unrelated", "branch": "unrelated", "is_main": False},
+    ]
+    disallowed_single = cli_worker._find_created_worktree(
+        "/repo", {"/repo"}, "wanted", allow_unmatched_single=False
+    )
+    allowed_single = cli_worker._find_created_worktree(
+        "/repo", {"/repo"}, "wanted", allow_unmatched_single=True
+    )
+
+    # Exact match among concurrent new worktrees picks 'wanted'
+    cli_worker._list_git_worktrees = lambda cwd: [
+        {"path": "/repo", "branch": "main", "is_main": True},
+        {"path": "/wt-other", "branch": "other", "is_main": False},
+        {"path": "/repo/.claude/worktrees/wanted", "branch": "worktree-wanted", "is_main": False},
+    ]
+    exact = cli_worker._find_created_worktree("/repo", {"/repo"}, "wanted")
+
+    # Python 3.10-3.11 Windows junction detection fallback when Path.is_junction is absent
+    cli_worker.os.name = "nt"
+    fake_junction = SimpleNamespace(
+        is_symlink=lambda: False,
+        is_junction=None,
+        lstat=lambda: SimpleNamespace(st_file_attributes=0x0400),
+    )
+    fake_dir = SimpleNamespace(
+        is_symlink=lambda: False,
+        is_junction=None,
+        lstat=lambda: SimpleNamespace(st_file_attributes=0x0010),
+    )
+    reparse_is_junction = cli_worker._is_dir_link_or_junction(fake_junction)
+    normal_is_junction = cli_worker._is_dir_link_or_junction(fake_dir)
+finally:
+    cli_worker._list_git_worktrees = orig
+    cli_worker._inspect_worktree_summary = orig_inspect
+    cli_worker.os.name = orig_os_name
+
+print(json.dumps({
+    "taskkill_path": taskkill_path,
+    "taskkill_abs": pathlib.PureWindowsPath(taskkill_path).is_absolute(),
+    "sub_miss": sub_miss,
+    "ambig": ambig,
+    "preexisting_wins": preexisting_wins,
+    "disallowed_single": disallowed_single,
+    "allowed_single": allowed_single,
+    "exact": exact,
+    "reparse_is_junction": reparse_is_junction,
+    "normal_is_junction": normal_is_junction,
+}))
+`;
+    const probeRes = spawnSync(python, ["-B", "-c", probe], { encoding: "utf8" });
+    assert.equal(probeRes.status, 0, probeRes.stderr);
+    const probeOut = JSON.parse(probeRes.stdout);
+    assert.equal(probeOut.taskkill_abs, true);
+    assert.ok(probeOut.taskkill_path.toLowerCase().endsWith("\\system32\\taskkill.exe"));
+    assert.equal(probeOut.sub_miss, null);
+    assert.equal(probeOut.ambig, null);
+    assert.equal(probeOut.preexisting_wins.branch, "worktree-wanted");
+    assert.equal(probeOut.disallowed_single, null);
+    assert.equal(probeOut.allowed_single.branch, "unrelated");
+    assert.equal(probeOut.exact.branch, "worktree-wanted");
+    assert.equal(probeOut.reparse_is_junction, true);
+    assert.equal(probeOut.normal_is_junction, false);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

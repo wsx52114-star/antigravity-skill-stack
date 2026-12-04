@@ -7,13 +7,18 @@ import argparse
 import contextlib
 import json
 import os
+import queue
 import re
 import shutil
+import signal
+import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from collections.abc import Iterable, Mapping
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 if os.name == "nt":
@@ -36,10 +41,127 @@ CODEX_MSIX_PREFIX = "OpenAI.Codex_"
 CODEX_MSIX_VERSION_RE = re.compile(r"^OpenAI\.Codex_(\d+(?:\.\d+)*)")
 CODEX_SOL_VERSION_RE = re.compile(r"(\d+(?:\.\d+)*)")
 GIT_READ_ALLOWED_TOOLS = (
-    "Read,Grep,Glob,Bash(git diff*),Bash(git log*),"
-    "Bash(git status*),Bash(git show*)"
+    "Read,Grep,Glob,"
+    "Bash(git diff --no-ext-diff --no-textconv*),"
+    "Bash(git log --no-ext-diff --no-textconv*),"
+    "Bash(git show --no-ext-diff --no-textconv*),"
+    "Bash(git status*)"
 )
-GIT_READ_DISALLOWED_TOOLS = "Edit,Write,NotebookEdit,WebFetch,WebSearch"
+GIT_READ_DISALLOWED_TOOLS = (
+    "Edit,Write,NotebookEdit,WebFetch,WebSearch,"
+    "Bash(git *--output*),Bash(git *-o *),Bash(git *--ext-diff*),"
+    "Bash(git *--textconv*),Bash(git *-c *),Bash(git *--config*),Bash(git *--exec*)"
+)
+GIT_READ_SYSTEM_HINT = (
+    "For git commands, always include --no-ext-diff --no-textconv on "
+    "git diff/log/show and never pass --output."
+)
+WIN_CMD_UNSAFE_RE = re.compile(r'[&|<>^%!"\r\n]')
+PROFILES = ("fast", "balanced", "deep")
+PROFILE_DEFAULTS: dict[str, dict[str, tuple[str, str]]] = {
+    "fast": {"claude": ("sonnet", "medium"), "codex": ("sol", "medium")},
+    "balanced": {"claude": ("opus", "medium"), "codex": ("astra", "medium")},
+    "deep": {"claude": ("fable", "high"), "codex": ("astra", "high")},
+}
+CLAUDE_MODEL_FAMILIES = ("fable", "opus", "sonnet", "haiku")
+CODEX_MODEL_FAMILIES = ("astra", "sol", "terra", "luna")
+CLAUDE_HYPHEN_VER_RE = re.compile(
+    r"^(claude-(?:fable|opus|sonnet|haiku))-(\d+)-(\d+)(?![0-9])(.*)$",
+    re.I,
+)
+CLAUDE_DOT_VER_RE = re.compile(
+    r"^(claude-(?:fable|opus|sonnet|haiku))-(\d+)\.(\d+)(.*)$",
+    re.I,
+)
+CLAUDE_VERSION_RE = re.compile(
+    r"^claude-[a-z]+-(\d+)(?:-(\d+))?(?:-\d{8})?$",
+    re.I,
+)
+CODEX_TOOL_ITEM_TYPES = frozenset(
+    {"command_execution", "mcp_tool_call", "file_change", "web_search"}
+)
+SCAN_EXCLUDED_DIRS = frozenset(
+    {
+        ".git",
+        ".hg",
+        ".svn",
+        "node_modules",
+        ".venv",
+        "venv",
+        "__pycache__",
+        ".pytest_cache",
+        ".mypy_cache",
+        ".ruff_cache",
+        "build",
+        "dist",
+        "out",
+        "target",
+        ".next",
+        ".nuxt",
+        ".turbo",
+        ".cache",
+        "coverage",
+        "vendor",
+        "third_party",
+        "bin",
+        "obj",
+    }
+)
+SCAN_BINARY_EXTS = frozenset(
+    {
+        ".exe",
+        ".dll",
+        ".so",
+        ".dylib",
+        ".a",
+        ".o",
+        ".obj",
+        ".elf",
+        ".hex",
+        ".bin",
+        ".png",
+        ".jpg",
+        ".jpeg",
+        ".gif",
+        ".webp",
+        ".ico",
+        ".bmp",
+        ".pdf",
+        ".zip",
+        ".7z",
+        ".tar",
+        ".gz",
+        ".bz2",
+        ".xz",
+        ".woff",
+        ".woff2",
+        ".ttf",
+        ".otf",
+        ".pyc",
+        ".pyo",
+        ".class",
+        ".jar",
+        ".map",
+        ".kvdat",
+        ".sqlite",
+        ".db",
+        ".mp3",
+        ".mp4",
+        ".wav",
+    }
+)
+SCAN_SKIPPED_FILENAMES = frozenset(
+    {
+        "package-lock.json",
+        "pnpm-lock.yaml",
+        "yarn.lock",
+        "uv.lock",
+        "Cargo.lock",
+        "poetry.lock",
+        "compile_commands.json",
+    }
+)
+SCAN_MAX_SINGLE_FILE_BYTES = 256 * 1024
 
 
 def _configure_utf8_io() -> None:
@@ -277,6 +399,39 @@ def discover_codex_binary(
     return None
 
 
+def _validate_windows_cmd_args(cmd: list[str]) -> None:
+    """Reject shell metacharacters when invoking Windows .cmd/.bat wrappers (BatBadBut)."""
+    if os.name != "nt" or not cmd:
+        return
+    if Path(cmd[0]).suffix.lower() not in (".cmd", ".bat"):
+        return
+    for arg in cmd:
+        if WIN_CMD_UNSAFE_RE.search(arg):
+            raise ValueError(
+                'Refusing to pass shell metacharacters (&, |, <, >, ^, %, !, ", newlines) '
+                "to a Windows .cmd/.bat CLI wrapper; use a native .exe binary instead."
+            )
+
+
+def _safe_git_read_env(env: Mapping[str, str] | None = None) -> dict[str, str]:
+    """Return environment overriding unsafe repo-local git config hooks/monitors/pagers."""
+    merged = dict(os.environ if env is None else env)
+    merged["GIT_CONFIG_COUNT"] = "3"
+    merged["GIT_CONFIG_KEY_0"] = "core.fsmonitor"
+    merged["GIT_CONFIG_VALUE_0"] = "false"
+    merged["GIT_CONFIG_KEY_1"] = "core.pager"
+    merged["GIT_CONFIG_VALUE_1"] = "cat"
+    merged["GIT_CONFIG_KEY_2"] = "core.hooksPath"
+    merged["GIT_CONFIG_VALUE_2"] = os.devnull
+    merged["GIT_OPTIONAL_LOCKS"] = "0"
+    return merged
+
+
+def _split_ndjson_lines(raw: str) -> list[str]:
+    """Split lines on LF/CRLF only so U+2028/U+2029 inside JSON strings stay intact."""
+    return [line.rstrip("\r") for line in raw.split("\n")]
+
+
 def _run_capture(
     cmd: list[str],
     *,
@@ -284,6 +439,7 @@ def _run_capture(
     cwd: str | None = None,
     prompt: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
+    _validate_windows_cmd_args(cmd)
     return subprocess.run(
         cmd,
         input=prompt,
@@ -297,6 +453,498 @@ def _run_capture(
     )
 
 
+class MaxTurnsExceededError(RuntimeError):
+    """Raised when stream monitoring aborts a worker that exceeded --max-turns or --max-tool-calls."""
+
+    def __init__(
+        self,
+        backend: str,
+        max_turns: int,
+        stdout: str,
+        stderr: str,
+        *,
+        message: str | None = None,
+    ) -> None:
+        super().__init__(
+            message or f"{backend} CLI stopped after exceeding --max-turns={max_turns}."
+        )
+        self.backend = backend
+        self.max_turns = max_turns
+        self.stdout = stdout
+        self.stderr = stderr
+
+
+def _windows_taskkill_path() -> str:
+    system_root = os.environ.get("SystemRoot") or os.environ.get("WINDIR") or r"C:\Windows"
+    return str(Path(system_root) / "System32" / "taskkill.exe")
+
+
+def _terminate_process(proc: subprocess.Popen[str], *, force_tree: bool = False) -> None:
+    alive = proc.poll() is None
+    if not alive and not force_tree:
+        return
+    if os.name == "nt":
+        try:
+            subprocess.run(
+                [_windows_taskkill_path(), "/PID", str(proc.pid), "/T", "/F"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=5,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    else:
+        try:
+            os.killpg(proc.pid, signal.SIGTERM)
+        except OSError:
+            if alive:
+                try:
+                    proc.terminate()
+                except OSError:
+                    pass
+        if alive:
+            try:
+                proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                pass
+        else:
+            time.sleep(0.1)
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            if proc.poll() is None:
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
+    if proc.poll() is None:
+        try:
+            proc.terminate()
+            proc.wait(timeout=2)
+        except (OSError, subprocess.TimeoutExpired):
+            try:
+                proc.kill()
+                proc.wait(timeout=2)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+
+
+def _run_stream(
+    cmd: list[str],
+    *,
+    backend: str,
+    timeout: int,
+    cwd: str | None = None,
+    prompt: str | None = None,
+    max_turns: int | None = None,
+    max_tool_calls: int | None = None,
+    progress_interval: float = 0.0,
+    env: Mapping[str, str] | None = None,
+) -> subprocess.CompletedProcess[str]:
+    """Run external CLI via Popen, emit stderr progress heartbeats, and enforce turn/tool caps."""
+    _validate_windows_cmd_args(cmd)
+    popen_kwargs: dict[str, object] = {}
+    if os.name == "nt":
+        popen_kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+    else:
+        popen_kwargs["start_new_session"] = True
+
+    proc = subprocess.Popen(
+        cmd,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        bufsize=1,
+        cwd=cwd,
+        env=dict(env) if env is not None else None,
+        **popen_kwargs,  # type: ignore[arg-type]
+    )
+
+    def _feed_stdin() -> None:
+        if proc.stdin is None:
+            return
+        try:
+            if prompt:
+                proc.stdin.write(prompt)
+            proc.stdin.flush()
+        except OSError:
+            pass
+        finally:
+            try:
+                proc.stdin.close()
+            except OSError:
+                pass
+
+    event_q: queue.Queue[tuple[str, str]] = queue.Queue()
+
+    def _pump(stream_name: str, stream: object) -> None:
+        try:
+            if stream is None:
+                return
+            for line in iter(stream.readline, ""):  # type: ignore[attr-defined]
+                event_q.put((stream_name, line))
+        except (OSError, ValueError):
+            pass
+        finally:
+            event_q.put(("eof", stream_name))
+
+    stdin_thread = threading.Thread(target=_feed_stdin, daemon=True)
+    out_thread = threading.Thread(target=_pump, args=("stdout", proc.stdout), daemon=True)
+    err_thread = threading.Thread(target=_pump, args=("stderr", proc.stderr), daemon=True)
+    stdin_thread.start()
+    out_thread.start()
+    err_thread.start()
+
+    stdout_lines: list[str] = []
+    stderr_lines: list[str] = []
+    open_streams = 2
+    started = time.monotonic()
+    last_heartbeat = started
+    deadline = started + timeout if timeout > 0 else None
+    exited_at: float | None = None
+    stream_turns = 0
+    tool_calls = 0
+    codex_tool_steps = 0
+    unidentified_codex_tools = 0
+    seen_claude_msg_ids: set[str] = set()
+    seen_codex_tool_ids: set[str] = set()
+    last_tool: str | None = None
+    limit_triggered = False
+    limit_message: str | None = None
+    limit_value: int | None = None
+    descendants_killed = False
+
+    def _drain_pending() -> None:
+        while True:
+            try:
+                kind, payload = event_q.get_nowait()
+            except queue.Empty:
+                break
+            if kind == "stdout":
+                stdout_lines.append(payload)
+            elif kind == "stderr":
+                stderr_lines.append(payload)
+
+    prev_handlers: dict[int, object] = {}
+    if os.name != "nt" and threading.current_thread() is threading.main_thread():
+        def _on_term_signal(signum: int, _frame: object) -> None:
+            _terminate_process(proc, force_tree=True)
+            raise SystemExit(128 + signum)
+
+        for sig in (signal.SIGTERM, getattr(signal, "SIGHUP", None)):
+            if sig is None:
+                continue
+            try:
+                prev_handlers[int(sig)] = signal.getsignal(sig)
+                signal.signal(sig, _on_term_signal)
+            except (OSError, ValueError):
+                pass
+
+    try:
+        while open_streams > 0:
+            now = time.monotonic()
+            if exited_at is None and proc.poll() is not None:
+                exited_at = now
+            if exited_at is not None:
+                if ((now - exited_at) >= 1.0 and event_q.empty()) or (now - exited_at) >= 2.0:
+                    break
+            elif deadline is not None and now >= deadline:
+                _terminate_process(proc, force_tree=True)
+                descendants_killed = True
+                stdin_thread.join(timeout=0.5)
+                out_thread.join(timeout=0.2)
+                err_thread.join(timeout=0.2)
+                _drain_pending()
+                raise subprocess.TimeoutExpired(
+                    cmd,
+                    timeout,
+                    output="".join(stdout_lines),
+                    stderr="".join(stderr_lines),
+                )
+
+            if progress_interval > 0 and (now - last_heartbeat) >= progress_interval:
+                elapsed = int(now - started)
+                print(
+                    f"[cli-worker] progress backend={backend} elapsed={elapsed}s "
+                    f"turns={stream_turns} tools={tool_calls} last_tool={last_tool or '-'}",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                last_heartbeat = now
+
+            try:
+                kind, payload = event_q.get(timeout=0.2)
+            except queue.Empty:
+                continue
+
+            if kind == "eof":
+                open_streams -= 1
+                continue
+            if kind == "stderr":
+                stderr_lines.append(payload)
+                continue
+
+            stdout_lines.append(payload)
+            stripped = payload.strip()
+            if not stripped.startswith("{"):
+                continue
+            try:
+                event = json.loads(stripped)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(event, dict):
+                continue
+
+            event_type = event.get("type")
+            if backend == "claude":
+                if event_type == "assistant":
+                    msg = event.get("message")
+                    msg_id = msg.get("id") if isinstance(msg, dict) else None
+                    if not isinstance(msg_id, str) or not msg_id or msg_id not in seen_claude_msg_ids:
+                        stream_turns += 1
+                        if isinstance(msg_id, str) and msg_id:
+                            seen_claude_msg_ids.add(msg_id)
+                    content = msg.get("content") if isinstance(msg, dict) else None
+                    turn_tools: list[str] = []
+                    if isinstance(content, list):
+                        for block in content:
+                            if isinstance(block, dict) and block.get("type") == "tool_use":
+                                name = block.get("name")
+                                turn_tools.append(name if isinstance(name, str) and name else "tool")
+                    if turn_tools:
+                        tool_calls += len(turn_tools)
+                        last_tool = turn_tools[-1]
+                    if max_tool_calls is not None and max_tool_calls > 0 and tool_calls > max_tool_calls:
+                        limit_triggered = True
+                        limit_value = max_tool_calls
+                        limit_message = f"{backend} CLI stopped after exceeding --max-tool-calls={max_tool_calls}."
+                    elif max_turns is not None and max_turns > 0:
+                        if stream_turns > max_turns or (stream_turns == max_turns and bool(turn_tools)):
+                            limit_triggered = True
+                            limit_value = max_turns
+                            limit_message = f"{backend} CLI stopped after exceeding --max-turns={max_turns}."
+            else:
+                if event_type == "turn.completed":
+                    stream_turns += 1
+                    if max_turns is not None and max_turns > 0 and stream_turns > max_turns:
+                        limit_triggered = True
+                        limit_value = max_turns
+                        limit_message = f"{backend} CLI stopped after exceeding --max-turns={max_turns}."
+                elif event_type in ("item.started", "item.completed"):
+                    item = event.get("item")
+                    if isinstance(item, dict) and item.get("type") in CODEX_TOOL_ITEM_TYPES:
+                        last_tool = str(item.get("type"))
+                        item_id = item.get("id")
+                        if isinstance(item_id, str) and item_id:
+                            if item_id not in seen_codex_tool_ids:
+                                codex_tool_steps += 1
+                                seen_codex_tool_ids.add(item_id)
+                        elif event_type == "item.started":
+                            codex_tool_steps += 1
+                            unidentified_codex_tools += 1
+                        elif event_type == "item.completed":
+                            if unidentified_codex_tools > 0:
+                                unidentified_codex_tools -= 1
+                            else:
+                                codex_tool_steps += 1
+                        if event_type == "item.completed":
+                            tool_calls += 1
+                        if max_tool_calls is not None and max_tool_calls > 0 and codex_tool_steps > max_tool_calls:
+                            limit_triggered = True
+                            limit_value = max_tool_calls
+                            limit_message = f"{backend} CLI stopped after exceeding --max-tool-calls={max_tool_calls}."
+                        elif max_turns is not None and max_turns > 0:
+                            codex_tool_cap = max_turns * 3
+                            if event_type == "item.started" and stream_turns >= max_turns:
+                                limit_triggered = True
+                                limit_value = max_turns
+                                limit_message = f"{backend} CLI stopped after exceeding --max-turns={max_turns}."
+                            elif max_tool_calls is None and codex_tool_steps > codex_tool_cap:
+                                limit_triggered = True
+                                limit_value = max_turns
+                                limit_message = (
+                                    f"{backend} CLI stopped after exceeding --max-turns={max_turns} "
+                                    f"(codex tool-step safety cap={codex_tool_cap})."
+                                )
+
+            if limit_triggered:
+                _terminate_process(proc, force_tree=True)
+                descendants_killed = True
+                stdin_thread.join(timeout=0.5)
+                out_thread.join(timeout=0.2)
+                err_thread.join(timeout=0.2)
+                _drain_pending()
+                raise MaxTurnsExceededError(
+                    backend,
+                    limit_value or 0,
+                    "".join(stdout_lines),
+                    "".join(stderr_lines),
+                    message=limit_message,
+                )
+
+        if open_streams > 0:
+            _terminate_process(proc, force_tree=True)
+            descendants_killed = True
+        stdin_thread.join(timeout=0.5)
+        if open_streams == 0:
+            out_thread.join(timeout=0.5)
+            err_thread.join(timeout=0.5)
+        else:
+            out_thread.join(timeout=0.2)
+            err_thread.join(timeout=0.2)
+        _drain_pending()
+        wait_timeout = (
+            (max(0.1, deadline - time.monotonic()) if deadline is not None else None)
+            if exited_at is None
+            else 1.0
+        )
+        try:
+            returncode = proc.wait(timeout=wait_timeout)
+        except subprocess.TimeoutExpired:
+            _terminate_process(proc, force_tree=True)
+            descendants_killed = True
+            _drain_pending()
+            raise subprocess.TimeoutExpired(
+                cmd,
+                timeout,
+                output="".join(stdout_lines),
+                stderr="".join(stderr_lines),
+            )
+    finally:
+        for signum, prev in prev_handlers.items():
+            try:
+                signal.signal(signum, prev)  # type: ignore[arg-type]
+            except (OSError, ValueError):
+                pass
+        if proc.poll() is None or (open_streams > 0 and not descendants_killed):
+            _terminate_process(proc, force_tree=True)
+
+    return subprocess.CompletedProcess(
+        cmd,
+        returncode,
+        "".join(stdout_lines),
+        "".join(stderr_lines),
+    )
+
+
+def _is_dir_link_or_junction(path: Path) -> bool:
+    """Detect symlinks and Windows junctions/reparse points cleanly on Python 3.10+."""
+    try:
+        if path.is_symlink():
+            return True
+    except OSError:
+        return True
+    is_junction_fn = getattr(path, "is_junction", None)
+    if callable(is_junction_fn):
+        try:
+            if is_junction_fn():
+                return True
+        except OSError:
+            return True
+    if os.name == "nt":
+        try:
+            attrs = getattr(path.lstat(), "st_file_attributes", 0)
+            reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x0400)
+            if attrs & reparse_flag:
+                return True
+        except OSError:
+            return True
+    return False
+
+
+def scan_repo_size(
+    root: Path,
+    *,
+    threshold_kb: int = 500,
+    threshold_files: int = 100,
+) -> dict[str, object]:
+    """Measure effective source/docs footprint while excluding build, vendor, lock, and binary files."""
+    effective_files = 0
+    effective_bytes = 0
+    skipped_binary = 0
+    skipped_large = 0
+    skipped_large_bytes = 0
+
+    for dirpath, dirnames, filenames in os.walk(root, topdown=True, followlinks=False):
+        kept_dirs: list[str] = []
+        for d in sorted(dirnames):
+            if d in SCAN_EXCLUDED_DIRS or d.startswith(".pytest"):
+                continue
+            sub = Path(dirpath) / d
+            if _is_dir_link_or_junction(sub):
+                continue
+            kept_dirs.append(d)
+        dirnames[:] = kept_dirs
+
+        for filename in sorted(filenames):
+            file_path = Path(dirpath) / filename
+            try:
+                st = file_path.lstat()
+            except OSError:
+                continue
+            if not stat.S_ISREG(st.st_mode):
+                continue
+            lower_name = filename.lower()
+            if filename in SCAN_SKIPPED_FILENAMES or lower_name.endswith((".min.js", ".min.css")):
+                continue
+            if file_path.suffix.lower() in SCAN_BINARY_EXTS:
+                skipped_binary += 1
+                continue
+            try:
+                size = st.st_size
+                with open(file_path, "rb") as fp:
+                    head = fp.read(512)
+            except OSError:
+                continue
+            if b"\x00" in head:
+                skipped_binary += 1
+                continue
+            if size > SCAN_MAX_SINGLE_FILE_BYTES:
+                skipped_large += 1
+                skipped_large_bytes += size
+                continue
+            effective_files += 1
+            effective_bytes += size
+
+    effective_kb = round(effective_bytes / 1024.0, 1)
+    hits_bytes = effective_bytes >= threshold_kb * 1024
+    hits_files = effective_files >= threshold_files
+    recommended = "cli_offload" if (hits_bytes or hits_files) else "gemini_direct"
+    large_note = (
+        f" (excluded {skipped_large} oversized text files totaling {round(skipped_large_bytes / 1024.0, 1)} KB)"
+        if skipped_large > 0
+        else ""
+    )
+    if recommended == "cli_offload":
+        reason = (
+            f"Effective footprint ({effective_files} files, {effective_kb} KB) meets or exceeds "
+            f"offload threshold ({threshold_files} files / {threshold_kb} KB){large_note}."
+        )
+    else:
+        reason = (
+            f"Effective footprint ({effective_files} files, {effective_kb} KB) is below "
+            f"offload threshold ({threshold_files} files / {threshold_kb} KB); direct Gemini reads are faster and cheaper{large_note}."
+        )
+    return {
+        "ok": True,
+        "cwd": str(root.resolve()),
+        "effectiveFiles": effective_files,
+        "effectiveBytes": effective_bytes,
+        "effectiveKB": effective_kb,
+        "skippedBinaryFiles": skipped_binary,
+        "skippedLargeFiles": skipped_large,
+        "skippedLargeBytes": skipped_large_bytes,
+        "thresholdKB": threshold_kb,
+        "thresholdFiles": threshold_files,
+        "recommended": recommended,
+        "reason": reason,
+    }
+
+
 def _extract_json_object(raw: str) -> dict | None:
     text = raw.strip()
     if not text:
@@ -308,7 +956,7 @@ def _extract_json_object(raw: str) -> dict | None:
     except json.JSONDecodeError:
         pass
 
-    for line in reversed(text.splitlines()):
+    for line in reversed(_split_ndjson_lines(text)):
         stripped = line.strip()
         if not stripped.startswith("{"):
             continue
@@ -402,12 +1050,148 @@ def _read_codex_configured_defaults(
     return (model_val, effort_val)
 
 
-def resolve_latest_codex_sol_model(
+def _format_display_model(model: str | None) -> str:
+    """Format resolved Claude/Codex model ID into unified dotted version display."""
+    if not model or not model.strip():
+        return "default"
+    cleaned = model.strip()
+    match = CLAUDE_HYPHEN_VER_RE.match(cleaned)
+    if match:
+        return f"{match.group(1).lower()}-{match.group(2)}.{match.group(3)}{match.group(4)}"
+    if cleaned.lower().startswith(("claude-", "gpt-")):
+        return cleaned.lower()
+    return cleaned
+
+
+def _normalize_claude_cli_model(model: str) -> str:
+    """Convert dotted user input (e.g. claude-fable-5.2) to Claude CLI's hyphenated ID."""
+    cleaned = model.strip()
+    match = CLAUDE_DOT_VER_RE.match(cleaned)
+    if match:
+        return f"{match.group(1).lower()}-{match.group(2)}-{match.group(3)}{match.group(4)}"
+    return cleaned
+
+
+def _claude_id_rank_key(
+    raw_id: str,
+    *,
+    is_main: bool = True,
+) -> tuple[bool, bool, tuple[int, ...], str] | None:
+    match = CLAUDE_VERSION_RE.match(raw_id)
+    if not match:
+        return None
+    major = int(match.group(1))
+    minor = int(match.group(2)) if match.group(2) is not None else 0
+    is_undated = not bool(re.search(r"-\d{8}$", raw_id))
+    return (is_main, is_undated, (major, minor), raw_id.lower())
+
+
+def resolve_latest_claude_model(
+    family: str,
     *,
     home: Path | None = None,
     env: Mapping[str, str] | None = None,
 ) -> str | None:
-    """Resolve the highest-version visible `-sol` model slug from Codex models_cache.json."""
+    """Resolve the latest versioned Claude model ID for a family from local caches."""
+    fam = family.strip().lower()
+    if fam not in CLAUDE_MODEL_FAMILIES:
+        return None
+
+    active_env = os.environ if env is None else env
+    cfg_dir = active_env.get("CLAUDE_CONFIG_DIR", "").strip()
+    custom_cfg_dir = bool(cfg_dir)
+    user_home = Path.home() if home is None else home
+    claude_dir = Path(cfg_dir).expanduser() if custom_cfg_dir else user_home / ".claude"
+    prefix = f"claude-{fam}-"
+
+    candidates: list[tuple[tuple[bool, bool, tuple[int, ...], str], str]] = []
+    cat_dir = claude_dir / "cache" / "model-catalog"
+    if cat_dir.is_dir():
+        try:
+            catalog_files = sorted(
+                cat_dir.glob("*-cc.json"),
+                key=lambda p: p.stat().st_mtime,
+                reverse=True,
+            )
+        except OSError:
+            catalog_files = []
+        for cat_file in catalog_files:
+            try:
+                parsed = json.loads(cat_file.read_text(encoding="utf-8", errors="replace"))
+            except (OSError, json.JSONDecodeError):
+                continue
+            catalog = parsed.get("catalog") if isinstance(parsed, dict) else None
+            config = catalog.get("config") if isinstance(catalog, dict) else None
+            models = config.get("models") if isinstance(config, dict) else None
+            if not isinstance(models, list):
+                continue
+            for entry in models:
+                if not isinstance(entry, dict):
+                    continue
+                raw_id = entry.get("id")
+                if not isinstance(raw_id, str):
+                    continue
+                cleaned_id = raw_id.strip()
+                if not cleaned_id.lower().startswith(prefix):
+                    continue
+                section = str(entry.get("section") or "").strip().lower()
+                rank = _claude_id_rank_key(cleaned_id, is_main=(section == "main"))
+                if rank is not None:
+                    candidates.append((rank, cleaned_id))
+            if candidates:
+                candidates.sort(key=lambda item: item[0], reverse=True)
+                return candidates[0][1]
+
+    state_file = (claude_dir / ".claude.json") if custom_cfg_dir else (user_home / ".claude.json")
+    try:
+        if state_file.is_file():
+            state_data = json.loads(state_file.read_text(encoding="utf-8", errors="replace"))
+        else:
+            state_data = None
+    except (OSError, json.JSONDecodeError):
+        state_data = None
+
+    if isinstance(state_data, dict):
+        opts = state_data.get("additionalModelOptionsCache")
+        if isinstance(opts, list):
+            for entry in opts:
+                if not isinstance(entry, dict):
+                    continue
+                raw_val = entry.get("value")
+                if not isinstance(raw_val, str):
+                    continue
+                cleaned_id = re.sub(r"\[[^\]]*\]$", "", raw_val).strip()
+                if cleaned_id.lower().startswith(prefix):
+                    rank = _claude_id_rank_key(cleaned_id, is_main=True)
+                    if rank is not None:
+                        candidates.append((rank, cleaned_id))
+        costs = state_data.get("additionalModelCostsCache")
+        if isinstance(costs, dict):
+            for raw_key in costs:
+                if not isinstance(raw_key, str):
+                    continue
+                cleaned_id = raw_key.strip()
+                if cleaned_id.lower().startswith(prefix):
+                    rank = _claude_id_rank_key(cleaned_id, is_main=False)
+                    if rank is not None:
+                        candidates.append((rank, cleaned_id))
+
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    return candidates[0][1]
+
+
+def resolve_latest_codex_model(
+    family: str = "astra",
+    *,
+    home: Path | None = None,
+    env: Mapping[str, str] | None = None,
+) -> str | None:
+    """Resolve the highest-version visible model slug for a Codex family from models_cache.json."""
+    fam = family.strip().lower()
+    if not fam:
+        return None
     active_env = os.environ if env is None else env
     codex_home = active_env.get("CODEX_HOME", "").strip()
     base = Path(codex_home).expanduser() if codex_home else (Path.home() if home is None else home) / ".codex"
@@ -424,6 +1208,7 @@ def resolve_latest_codex_sol_model(
         return None
 
     candidates: list[tuple[tuple[bool, tuple[int, ...], int, str], str]] = []
+    suffix = f"-{fam}"
     for entry in models:
         if not isinstance(entry, dict):
             continue
@@ -431,7 +1216,7 @@ def resolve_latest_codex_sol_model(
         if not isinstance(slug, str):
             continue
         lower = slug.strip().lower()
-        if not lower or (not lower.endswith("-sol") and lower != "sol"):
+        if not lower or (not lower.endswith(suffix) and lower != fam):
             continue
         ver_match = CODEX_SOL_VERSION_RE.search(lower)
         ver_tuple = (
@@ -451,6 +1236,33 @@ def resolve_latest_codex_sol_model(
     return candidates[0][1]
 
 
+def resolve_latest_codex_sol_model(
+    *,
+    home: Path | None = None,
+    env: Mapping[str, str] | None = None,
+) -> str | None:
+    """Resolve the highest-version visible `-sol` model slug from Codex models_cache.json."""
+    return resolve_latest_codex_model("sol", home=home, env=env)
+
+
+def _resolve_backend_profiles(
+    backend: str,
+    *,
+    home: Path | None = None,
+    env: Mapping[str, str] | None = None,
+) -> dict[str, dict[str, str]]:
+    resolved: dict[str, dict[str, str]] = {}
+    for prof_name in PROFILES:
+        model, effort = _resolve_profile_model_effort(
+            backend, prof_name, None, None, home=home, env=env
+        )
+        resolved[prof_name] = {
+            "model": _format_display_model(model),
+            "effort": effort or "default",
+        }
+    return resolved
+
+
 def check_claude_readiness(
     binary: Path | None,
     *,
@@ -461,6 +1273,13 @@ def check_claude_readiness(
     """Verify local Claude CLI binary and login state without spending API quota."""
     active_env = os.environ if env is None else env
     api_key_set = bool(active_env.get("ANTHROPIC_API_KEY", "").strip())
+    resolved_models = {
+        fam: _format_display_model(
+            resolve_latest_claude_model(fam, home=home, env=active_env) or fam
+        )
+        for fam in CLAUDE_MODEL_FAMILIES
+    }
+    profiles = _resolve_backend_profiles("claude", home=home, env=active_env)
     result: dict[str, object] = {
         "ok": False,
         "backend": "claude",
@@ -472,8 +1291,10 @@ def check_claude_readiness(
         "loginExpiresAt": None,
         "apiKeyEnvSet": api_key_set,
         "configuredModel": _read_claude_configured_model(home=home, env=active_env),
-        "workerDefaultModel": "opus",
-        "workerDefaultEffort": "medium",
+        "resolvedModels": resolved_models,
+        "profiles": profiles,
+        "workerDefaultModel": profiles["balanced"]["model"],
+        "workerDefaultEffort": profiles["balanced"]["effort"],
         "error": None,
     }
     if binary is None:
@@ -532,7 +1353,13 @@ def check_codex_readiness(
     active_env = os.environ if env is None else env
     api_key_set = bool(active_env.get("OPENAI_API_KEY", "").strip())
     configured_model, configured_effort = _read_codex_configured_defaults(home=home, env=active_env)
-    latest_sol = resolve_latest_codex_sol_model(home=home, env=active_env)
+    latest_sol = resolve_latest_codex_model("sol", home=home, env=active_env)
+    latest_astra = resolve_latest_codex_model("astra", home=home, env=active_env)
+    resolved_models: dict[str, str | None] = {}
+    for fam in CODEX_MODEL_FAMILIES:
+        fam_slug = resolve_latest_codex_model(fam, home=home, env=active_env)
+        resolved_models[fam] = _format_display_model(fam_slug) if fam_slug else None
+    profiles = _resolve_backend_profiles("codex", home=home, env=active_env)
     result: dict[str, object] = {
         "ok": False,
         "backend": "codex",
@@ -544,8 +1371,11 @@ def check_codex_readiness(
         "configuredModel": configured_model,
         "configuredEffort": configured_effort,
         "latestSolModel": latest_sol,
-        "workerDefaultModel": latest_sol or "default",
-        "workerDefaultEffort": "medium",
+        "latestAstraModel": latest_astra,
+        "resolvedModels": resolved_models,
+        "profiles": profiles,
+        "workerDefaultModel": profiles["balanced"]["model"],
+        "workerDefaultEffort": profiles["balanced"]["effort"],
         "error": None,
     }
     if binary is None:
@@ -606,31 +1436,101 @@ def validate_worktree_name(name: str | None) -> str:
     return name
 
 
+def validate_resume_id(value: str) -> str:
+    if not value or not value.strip():
+        raise ValueError("--resume requires a non-empty session or thread ID.")
+    if value.startswith("-") or any(ord(ch) < 32 for ch in value):
+        raise ValueError(
+            "--resume value cannot start with '-' or contain control characters."
+        )
+    return value
+
+
+def _resolve_claude_model(
+    requested_model: str | None,
+    *,
+    home: Path | None = None,
+    env: Mapping[str, str] | None = None,
+) -> str | None:
+    if not requested_model:
+        return None
+    cleaned = requested_model.strip()
+    lower = cleaned.lower()
+    if lower == "default":
+        return None
+    if lower in CLAUDE_MODEL_FAMILIES:
+        return resolve_latest_claude_model(lower, home=home, env=env) or lower
+    return _normalize_claude_cli_model(cleaned)
+
+
+def _resolve_profile_model_effort(
+    backend: str,
+    profile: str | None,
+    requested_model: str | None,
+    requested_effort: str | None,
+    *,
+    home: Path | None = None,
+    env: Mapping[str, str] | None = None,
+) -> tuple[str | None, str | None]:
+    """Resolve effective model and effort from --profile with explicit flag overrides."""
+    prof_key = profile if profile in PROFILE_DEFAULTS else "balanced"
+    prof_model, prof_effort = PROFILE_DEFAULTS[prof_key][backend]
+
+    raw_model = requested_model if requested_model is not None else prof_model
+    raw_effort = requested_effort if requested_effort is not None else prof_effort
+
+    effective_effort: str | None
+    if not raw_effort or raw_effort.strip().lower() == "default":
+        effective_effort = None
+    else:
+        effective_effort = raw_effort.strip()
+
+    if backend == "claude":
+        effective_model = _resolve_claude_model(raw_model, home=home, env=env)
+        return (effective_model, effective_effort)
+
+    effective_model = _resolve_codex_model(raw_model, home=home, env=env)
+    return (effective_model, effective_effort)
+
+
 def build_claude_command(binary: Path, args: argparse.Namespace) -> list[str]:
     """Build non-interactive Claude CLI command without using --bare (preserves OAuth)."""
     cmd = [
         str(binary),
         "-p",
         "--output-format",
-        "json",
+        "stream-json",
+        "--verbose",
         "--permission-prompts",
         "none",
     ]
     if not args.persist_session and not args.resume:
         cmd.append("--no-session-persistence")
 
-    model = "opus" if args.model is None else args.model
-    if model and model.lower() != "default":
+    profile = getattr(args, "profile", "balanced")
+    model, effort = _resolve_profile_model_effort(
+        "claude", profile, args.model, args.effort
+    )
+    if model:
         cmd.extend(["--model", model])
-    if args.effort and args.effort.lower() != "default":
-        cmd.extend(["--effort", args.effort])
+    if effort:
+        if effort.lower() == "ultra":
+            raise ValueError(
+                "Claude CLI does not support --effort ultra "
+                "(supported: low, medium, high, xhigh, max)."
+            )
+        cmd.extend(["--effort", effort])
 
     if args.mode == "cold":
-        cmd.extend(["--tools", "", "--permission-mode", "plan"])
+        if args.resume:
+            raise ValueError("--resume cannot be combined with --mode cold.")
+        cmd.extend(["--tools", "", "--safe-mode", "--permission-mode", "plan"])
     elif args.mode == "readonly":
         if args.allow_git_read:
             cmd.extend(
                 [
+                    "--restricted",
+                    "--strict-mcp-config",
                     "--permission-mode",
                     "plan",
                     "--tools",
@@ -642,7 +1542,7 @@ def build_claude_command(binary: Path, args: argparse.Namespace) -> list[str]:
                 ]
             )
         else:
-            cmd.extend(["--restricted", "--permission-mode", "plan"])
+            cmd.extend(["--restricted", "--strict-mcp-config", "--permission-mode", "plan"])
     elif args.mode == "worktree":
         worktree_name = validate_worktree_name(args.worktree_name)
         cmd.extend(["--worktree", worktree_name, "--permission-mode", "acceptEdits"])
@@ -655,12 +1555,17 @@ def build_claude_command(binary: Path, args: argparse.Namespace) -> list[str]:
     else:
         raise ValueError(f"Unsupported mode: {args.mode}")
 
-    if args.append_system_prompt:
-        cmd.extend(["--append-system-prompt", args.append_system_prompt])
-    for extra_dir in args.add_dir or []:
-        cmd.extend(["--add-dir", extra_dir])
+    append_prompt = args.append_system_prompt or ""
+    if args.mode == "readonly" and args.allow_git_read:
+        append_prompt = f"{append_prompt} {GIT_READ_SYSTEM_HINT}".strip() if append_prompt else GIT_READ_SYSTEM_HINT
+    if append_prompt:
+        cmd.extend(["--append-system-prompt", append_prompt])
+    if args.mode != "cold":
+        for extra_dir in args.add_dir or []:
+            cmd.extend(["--add-dir", extra_dir])
     if args.resume:
-        cmd.extend(["--resume", args.resume])
+        resume_id = validate_resume_id(args.resume)
+        cmd.extend(["--resume", resume_id])
     if args.max_budget_usd is not None:
         cmd.extend(["--max-budget-usd", str(args.max_budget_usd)])
     return cmd
@@ -669,7 +1574,7 @@ def build_claude_command(binary: Path, args: argparse.Namespace) -> list[str]:
 def _map_codex_effort(effort: str | None) -> str | None:
     if not effort or effort.lower() == "default":
         return None
-    return "xhigh" if effort == "max" else effort
+    return effort.strip()
 
 
 def _resolve_codex_model(
@@ -678,11 +1583,15 @@ def _resolve_codex_model(
     home: Path | None = None,
     env: Mapping[str, str] | None = None,
 ) -> str | None:
-    if requested_model is None or requested_model.strip().lower() == "sol":
-        return resolve_latest_codex_sol_model(home=home, env=env)
-    if requested_model.strip().lower() == "default":
+    if requested_model is None:
+        return resolve_latest_codex_model("astra", home=home, env=env)
+    cleaned = requested_model.strip()
+    lower = cleaned.lower()
+    if lower == "default":
         return None
-    return requested_model
+    if lower in CODEX_MODEL_FAMILIES:
+        return resolve_latest_codex_model(lower, home=home, env=env)
+    return cleaned
 
 
 def build_codex_command(
@@ -698,10 +1607,23 @@ def build_codex_command(
     if args.mode == "worktree":
         validate_worktree_name(args.worktree_name)
 
-    mapped_effort = _map_codex_effort(args.effort)
-    model = _resolve_codex_model(args.model, home=home, env=env)
+    profile = getattr(args, "profile", "balanced")
+    model, effort = _resolve_profile_model_effort(
+        "codex", profile, args.model, args.effort, home=home, env=env
+    )
+    mapped_effort = _map_codex_effort(effort)
 
     if args.resume:
+        resume_id = validate_resume_id(args.resume)
+        if args.mode == "cold":
+            raise ValueError("--resume cannot be combined with --mode cold.")
+        if args.mode == "worktree":
+            raise ValueError(
+                "--resume cannot be combined with --mode worktree on Codex "
+                "(Codex CLI rejects '--worktree' on 'exec resume'; "
+                "resume with --mode edit --cwd <worktree-path> instead)."
+            )
+        resume_sandbox = "read-only" if args.mode == "readonly" else "workspace-write"
         cmd = [
             str(binary),
             "exec",
@@ -717,9 +1639,8 @@ def build_codex_command(
             cmd.extend(["-m", model])
         if mapped_effort:
             cmd.extend(["-c", f"model_reasoning_effort={mapped_effort}"])
-        if args.mode == "worktree":
-            cmd.append("--worktree")
-        cmd.extend([args.resume, "-"])
+        cmd.extend(["-c", f"sandbox_mode={resume_sandbox}"])
+        cmd.extend(["--", resume_id, "-"])
         return cmd
 
     cmd = [
@@ -730,7 +1651,7 @@ def build_codex_command(
         str(last_message_file),
         "--skip-git-repo-check",
     ]
-    if not args.persist_session:
+    if not args.persist_session and args.mode != "worktree":
         cmd.append("--ephemeral")
     if model and model.lower() != "default":
         cmd.extend(["-m", model])
@@ -769,8 +1690,43 @@ def _float_or_none(value: object) -> float | None:
 
 
 def parse_claude_json(raw_stdout: str) -> dict:
-    """Parse Claude --output-format json output into a compact summary."""
-    parsed = _extract_json_object(raw_stdout)
+    """Parse Claude --output-format stream-json NDJSON or single JSON output."""
+    parsed: dict | None = None
+    tool_calls = 0
+    resolved_model: str | None = None
+
+    for line in _split_ndjson_lines(raw_stdout):
+        stripped = line.strip()
+        if not stripped.startswith("{"):
+            continue
+        try:
+            event = json.loads(stripped)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(event, dict):
+            continue
+        event_type = event.get("type")
+        if event_type == "system" and event.get("subtype") == "init":
+            init_model = event.get("model")
+            if isinstance(init_model, str) and init_model.strip():
+                resolved_model = init_model.strip()
+        elif event_type == "assistant":
+            msg = event.get("message")
+            if resolved_model is None and isinstance(msg, dict):
+                msg_model = msg.get("model")
+                if isinstance(msg_model, str) and msg_model.strip():
+                    resolved_model = msg_model.strip()
+            content = msg.get("content") if isinstance(msg, dict) else None
+            if isinstance(content, list):
+                for block in content:
+                    if isinstance(block, dict) and block.get("type") == "tool_use":
+                        tool_calls += 1
+        elif event_type == "result":
+            parsed = event
+
+    if parsed is None:
+        parsed = _extract_json_object(raw_stdout)
+
     if parsed is None:
         return {
             "result": raw_stdout.strip(),
@@ -780,8 +1736,15 @@ def parse_claude_json(raw_stdout: str) -> dict:
             "num_turns": None,
             "total_cost_usd": None,
             "usage": None,
+            "tool_calls": tool_calls,
+            "resolved_model": resolved_model,
             "parsed": False,
         }
+    if resolved_model is None and isinstance(parsed.get("modelUsage"), dict):
+        for model_key in parsed["modelUsage"]:
+            if isinstance(model_key, str) and model_key.strip():
+                resolved_model = model_key.strip()
+                break
     raw_usage = parsed.get("usage")
     usage: dict[str, int | None] | None = None
     if isinstance(raw_usage, dict):
@@ -804,6 +1767,8 @@ def parse_claude_json(raw_stdout: str) -> dict:
         "num_turns": parsed.get("num_turns"),
         "total_cost_usd": _float_or_none(parsed.get("total_cost_usd")),
         "usage": usage,
+        "tool_calls": tool_calls,
+        "resolved_model": resolved_model,
         "parsed": True,
     }
 
@@ -814,6 +1779,7 @@ def parse_codex_output(raw_stdout: str, last_message_file: Path | None = None) -
     last_agent_text = ""
     error_messages: list[str] = []
     turns = 0
+    tool_calls = 0
     is_error = False
     in_tok_total = 0
     cache_read_total = 0
@@ -822,7 +1788,7 @@ def parse_codex_output(raw_stdout: str, last_message_file: Path | None = None) -
     has_cache_read = False
     has_out = False
 
-    for line in raw_stdout.splitlines():
+    for line in _split_ndjson_lines(raw_stdout):
         stripped = line.strip()
         if not stripped.startswith("{"):
             continue
@@ -867,19 +1833,23 @@ def parse_codex_output(raw_stdout: str, last_message_file: Path | None = None) -
                 error_messages.append(event["message"])
         elif event_type == "item.completed":
             item = event.get("item")
-            if isinstance(item, dict) and item.get("type") in ("agent_message", "message"):
-                text = item.get("text")
-                if isinstance(text, str) and text.strip():
-                    last_agent_text = text.strip()
-                elif isinstance(item.get("content"), list):
-                    parts = [
-                        chunk.get("text", "")
-                        for chunk in item["content"]
-                        if isinstance(chunk, dict) and isinstance(chunk.get("text"), str)
-                    ]
-                    joined = "\n".join(p for p in parts if p).strip()
-                    if joined:
-                        last_agent_text = joined
+            if isinstance(item, dict):
+                item_type = item.get("type")
+                if item_type in CODEX_TOOL_ITEM_TYPES:
+                    tool_calls += 1
+                elif item_type in ("agent_message", "message"):
+                    text = item.get("text")
+                    if isinstance(text, str) and text.strip():
+                        last_agent_text = text.strip()
+                    elif isinstance(item.get("content"), list):
+                        parts = [
+                            chunk.get("text", "")
+                            for chunk in item["content"]
+                            if isinstance(chunk, dict) and isinstance(chunk.get("text"), str)
+                        ]
+                        joined = "\n".join(p for p in parts if p).strip()
+                        if joined:
+                            last_agent_text = joined
 
     file_text = ""
     if last_message_file is not None and last_message_file.is_file():
@@ -906,6 +1876,7 @@ def parse_codex_output(raw_stdout: str, last_message_file: Path | None = None) -
         "num_turns": turns or None,
         "total_cost_usd": None,
         "usage": usage,
+        "tool_calls": tool_calls,
         "error_message": "\n".join(error_messages).strip(),
     }
 
@@ -916,6 +1887,8 @@ def _format_worker_meta(
     mode: str,
     model: str,
     summary: Mapping[str, object],
+    *,
+    effort: str | None = None,
 ) -> str:
     cost = _float_or_none(summary.get("total_cost_usd"))
     cost_str = f"{cost:.4f}" if cost is not None else "n/a"
@@ -939,12 +1912,368 @@ def _format_worker_meta(
     duration_str = f"{duration}ms" if duration is not None else "n/a"
     turns = summary.get("num_turns")
     turns_str = str(turns) if turns is not None else "n/a"
+    tool_calls = _int_or_none(summary.get("tool_calls"))
+    tools_part = f" tools={tool_calls}" if tool_calls is not None else ""
     return (
         f"[cli-worker] backend={backend} ok={ok} mode={mode} model={model} "
-        f"duration={duration_str} turns={turns_str} "
-        f"cost_usd={cost_str} {tokens_str} "
+        f"effort={effort or 'default'} duration={duration_str} turns={turns_str} "
+        f"cost_usd={cost_str} {tokens_str}{tools_part} "
         f"session={summary.get('session_id')}"
     )
+
+
+def _resolve_history_path(
+    explicit: str | None = None,
+    *,
+    home: Path | None = None,
+    env: Mapping[str, str] | None = None,
+) -> Path:
+    if explicit and explicit.strip():
+        return Path(explicit).expanduser()
+    active_env = os.environ if env is None else env
+    env_path = active_env.get("CLI_OFFLOAD_HISTORY_FILE", "").strip()
+    if env_path:
+        return Path(env_path).expanduser()
+    user_home = Path.home() if home is None else home
+    return user_home / ".cache" / "cli-offload" / "history.jsonl"
+
+
+def _history_disabled(args: argparse.Namespace, env: Mapping[str, str] | None = None) -> bool:
+    if getattr(args, "no_history", False):
+        return True
+    active_env = os.environ if env is None else env
+    return active_env.get("CLI_OFFLOAD_NO_HISTORY", "").strip() == "1"
+
+
+@contextlib.contextmanager
+def _file_lock(
+    lock_path: Path,
+    *,
+    lock_timeout: float,
+    timeout_message: str,
+):
+    """Cross-platform advisory/byte-range file lock context manager."""
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    fp = open(lock_path, "a+b")
+    fd = fp.fileno()
+    if os.name == "nt" and os.fstat(fd).st_size == 0:
+        os.write(fd, b"0")
+        fp.flush()
+
+    deadline = time.monotonic() + max(0.0, lock_timeout)
+    acquired = False
+    try:
+        while True:
+            try:
+                if os.name == "nt":
+                    os.lseek(fd, 0, os.SEEK_SET)
+                    msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                else:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                acquired = True
+                break
+            except (BlockingIOError, OSError):
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(timeout_message)
+                time.sleep(0.05)
+        yield
+    finally:
+        if acquired:
+            try:
+                if os.name == "nt":
+                    os.lseek(fd, 0, os.SEEK_SET)
+                    msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+                else:
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+            except OSError:
+                pass
+        fp.close()
+
+
+def _append_history(path: Path, record: Mapping[str, object]) -> None:
+    lock_path = path.parent / f"{path.name}.lock"
+    line = json.dumps(dict(record), ensure_ascii=False) + "\n"
+    try:
+        with _file_lock(
+            lock_path,
+            lock_timeout=5.0,
+            timeout_message=f"Timed out waiting for history lock: {lock_path}",
+        ):
+            if os.name == "nt":
+                with open(path, "a", encoding="utf-8") as fp:
+                    fp.write(line)
+            else:
+                fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+                with os.fdopen(fd, "a", encoding="utf-8") as fp:
+                    fp.write(line)
+                try:
+                    os.chmod(path, 0o600)
+                except OSError:
+                    pass
+    except (OSError, TimeoutError):
+        pass
+
+
+def _parse_iso_utc(raw: object) -> datetime | None:
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    text = raw.strip()
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def _compute_stats(
+    history_path: Path,
+    *,
+    days: int = 30,
+    now: datetime | None = None,
+) -> dict[str, object]:
+    cutoff = None
+    if days > 0:
+        ref = now if now is not None else datetime.now(timezone.utc)
+        cutoff = ref - timedelta(days=days)
+
+    entries: list[dict[str, object]] = []
+    if history_path.is_file():
+        try:
+            raw_lines = _split_ndjson_lines(
+                history_path.read_text(encoding="utf-8", errors="replace")
+            )
+        except OSError:
+            raw_lines = []
+        for line in raw_lines:
+            stripped = line.strip()
+            if not stripped.startswith("{"):
+                continue
+            try:
+                obj = json.loads(stripped)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(obj, dict):
+                continue
+            if cutoff is not None:
+                dt = _parse_iso_utc(obj.get("ts"))
+                if dt is None or dt < cutoff:
+                    continue
+            entries.append(obj)
+
+    def _empty_bucket() -> dict[str, object]:
+        return {
+            "runs": 0,
+            "okRuns": 0,
+            "failedRuns": 0,
+            "successRate": 0.0,
+            "totalDurationMs": 0,
+            "avgDurationMs": 0,
+            "totalTurns": 0,
+            "totalToolCalls": 0,
+            "totalCostUsd": 0.0,
+            "inputTokens": 0,
+            "cacheCreationTokens": 0,
+            "cacheReadTokens": 0,
+            "outputTokens": 0,
+        }
+
+    def _accumulate(
+        bucket: dict[str, object],
+        rec: Mapping[str, object],
+        dur_counter: list[int],
+    ) -> None:
+        bucket["runs"] = int(bucket["runs"]) + 1  # type: ignore[arg-type]
+        if rec.get("ok") is True:
+            bucket["okRuns"] = int(bucket["okRuns"]) + 1  # type: ignore[arg-type]
+        else:
+            bucket["failedRuns"] = int(bucket["failedRuns"]) + 1  # type: ignore[arg-type]
+        dur = _int_or_none(rec.get("duration_ms"))
+        if dur is not None:
+            bucket["totalDurationMs"] = int(bucket["totalDurationMs"]) + dur  # type: ignore[arg-type]
+            dur_counter[0] += 1
+        turns = _int_or_none(rec.get("turns"))
+        if turns is not None:
+            bucket["totalTurns"] = int(bucket["totalTurns"]) + turns  # type: ignore[arg-type]
+        tools = _int_or_none(rec.get("tool_calls"))
+        if tools is not None:
+            bucket["totalToolCalls"] = int(bucket["totalToolCalls"]) + tools  # type: ignore[arg-type]
+        cost = _float_or_none(rec.get("total_cost_usd"))
+        if cost is not None:
+            bucket["totalCostUsd"] = round(float(bucket["totalCostUsd"]) + cost, 6)  # type: ignore[arg-type]
+        usage = rec.get("usage")
+        if isinstance(usage, Mapping):
+            in_t = _int_or_none(usage.get("input_tokens"))
+            cw_t = _int_or_none(usage.get("cache_creation_tokens"))
+            cr_t = _int_or_none(usage.get("cache_read_tokens"))
+            out_t = _int_or_none(usage.get("output_tokens"))
+            if in_t is not None:
+                bucket["inputTokens"] = int(bucket["inputTokens"]) + in_t  # type: ignore[arg-type]
+            if cw_t is not None:
+                bucket["cacheCreationTokens"] = int(bucket["cacheCreationTokens"]) + cw_t  # type: ignore[arg-type]
+            if cr_t is not None:
+                bucket["cacheReadTokens"] = int(bucket["cacheReadTokens"]) + cr_t  # type: ignore[arg-type]
+            if out_t is not None:
+                bucket["outputTokens"] = int(bucket["outputTokens"]) + out_t  # type: ignore[arg-type]
+
+    def _finalize(bucket: dict[str, object], dur_count: int) -> None:
+        runs = int(bucket["runs"])  # type: ignore[arg-type]
+        if runs > 0:
+            bucket["successRate"] = round(int(bucket["okRuns"]) / runs, 4)  # type: ignore[arg-type]
+        if dur_count > 0:
+            bucket["avgDurationMs"] = int(int(bucket["totalDurationMs"]) / dur_count)  # type: ignore[arg-type]
+
+    totals = _empty_bucket()
+    totals_dur = [0]
+    by_backend: dict[str, dict[str, object]] = {}
+    by_backend_dur: dict[str, list[int]] = {}
+    for rec in entries:
+        _accumulate(totals, rec, totals_dur)
+        b_name = str(rec.get("backend") or "unknown")
+        if b_name not in by_backend:
+            by_backend[b_name] = _empty_bucket()
+            by_backend_dur[b_name] = [0]
+        _accumulate(by_backend[b_name], rec, by_backend_dur[b_name])
+
+    _finalize(totals, totals_dur[0])
+    for name, bucket in by_backend.items():
+        _finalize(bucket, by_backend_dur[name][0])
+
+    return {
+        "ok": True,
+        "historyFile": str(history_path),
+        "days": days,
+        "totals": totals,
+        "byBackend": by_backend,
+    }
+
+
+def _list_git_worktrees(cwd: str | None) -> list[dict[str, object]]:
+    try:
+        proc = _run_capture(
+            ["git", "worktree", "list", "--porcelain"],
+            timeout=15,
+            cwd=cwd,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    if proc.returncode != 0:
+        return []
+
+    worktrees: list[dict[str, object]] = []
+    current: dict[str, object] = {}
+
+    def _flush() -> None:
+        if not current or "path" not in current:
+            return
+        current.setdefault("head", None)
+        current.setdefault("branch", None)
+        current.setdefault("bare", False)
+        current["is_main"] = len(worktrees) == 0
+        worktrees.append(current.copy())
+
+    for line in proc.stdout.splitlines():
+        if not line.strip():
+            _flush()
+            current = {}
+            continue
+        if line.startswith("worktree "):
+            if current:
+                _flush()
+                current = {}
+            raw_path = line[len("worktree ") :].strip()
+            try:
+                resolved = str(Path(raw_path).resolve())
+            except OSError:
+                resolved = raw_path
+            current["path"] = resolved
+        elif line.startswith("HEAD "):
+            current["head"] = line[len("HEAD ") :].strip()
+        elif line.startswith("branch "):
+            branch_ref = line[len("branch ") :].strip()
+            if branch_ref.startswith("refs/heads/"):
+                branch_ref = branch_ref[len("refs/heads/") :]
+            current["branch"] = branch_ref
+        elif line.strip() == "bare":
+            current["bare"] = True
+    _flush()
+    return worktrees
+
+
+def _inspect_worktree_summary(wt_path: Path, branch: str | None) -> dict[str, object]:
+    status_text = ""
+    diff_stat = ""
+    try:
+        st = _run_capture(["git", "-C", str(wt_path), "status", "-sb"], timeout=15)
+        if st.returncode == 0:
+            status_text = st.stdout.strip()
+        unstaged = _run_capture(["git", "-C", str(wt_path), "diff", "--stat"], timeout=15)
+        staged = _run_capture(
+            ["git", "-C", str(wt_path), "diff", "--cached", "--stat"], timeout=15
+        )
+        parts = [
+            p.strip()
+            for p in (
+                unstaged.stdout if unstaged.returncode == 0 else "",
+                staged.stdout if staged.returncode == 0 else "",
+            )
+            if p.strip()
+        ]
+        diff_stat = "\n".join(parts)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    return {
+        "path": str(wt_path),
+        "branch": branch,
+        "status": status_text,
+        "diff_stat": diff_stat,
+    }
+
+
+def _worktree_matches_name(item: Mapping[str, object], name: str) -> bool:
+    p = Path(str(item["path"]))
+    branch = item.get("branch") if isinstance(item.get("branch"), str) else None
+    return p.name == name or branch == name or branch == f"worktree-{name}"
+
+
+def _find_created_worktree(
+    cwd: str | None,
+    before_paths: set[str],
+    worktree_name: str | None,
+    *,
+    allow_unmatched_single: bool = True,
+) -> dict[str, object] | None:
+    after = _list_git_worktrees(cwd)
+    if not after:
+        return None
+    new_secondary = [
+        item for item in after if not item.get("is_main") and str(item["path"]) not in before_paths
+    ]
+    if worktree_name:
+        for item in new_secondary:
+            if _worktree_matches_name(item, worktree_name):
+                return _inspect_worktree_summary(
+                    Path(str(item["path"])),
+                    item.get("branch") if isinstance(item.get("branch"), str) else None,
+                )
+        for item in after:
+            if item.get("is_main"):
+                continue
+            if _worktree_matches_name(item, worktree_name):
+                return _inspect_worktree_summary(
+                    Path(str(item["path"])),
+                    item.get("branch") if isinstance(item.get("branch"), str) else None,
+                )
+    if allow_unmatched_single and len(new_secondary) == 1:
+        item = new_secondary[0]
+        return _inspect_worktree_summary(
+            Path(str(item["path"])),
+            item.get("branch") if isinstance(item.get("branch"), str) else None,
+        )
+    return None
 
 
 def _default_backend(env: Mapping[str, str] | None = None) -> str:
@@ -975,11 +2304,69 @@ def _build_parser() -> argparse.ArgumentParser:
         default=_default_backend(),
         help="Target CLI backend (auto, claude, or codex; default from CLI_OFFLOAD_BACKEND or auto).",
     )
-    parser.add_argument("--check", action="store_true", help="Check binary and auth readiness.")
+    parser.add_argument(
+        "--check", action="store_true", help="Check binary and auth readiness."
+    )
     parser.add_argument(
         "--print-login-cmd",
         action="store_true",
         help="Print local CLI login commands and exit.",
+    )
+    parser.add_argument(
+        "--scan-size",
+        action="store_true",
+        help="Zero-quota repository footprint scan to decide direct Gemini vs CLI offload.",
+    )
+    parser.add_argument(
+        "--threshold-kb",
+        type=int,
+        default=500,
+        help="Effective kilobyte threshold for --scan-size recommendation (default: 500).",
+    )
+    parser.add_argument(
+        "--threshold-files",
+        type=int,
+        default=100,
+        help="Effective file count threshold for --scan-size recommendation (default: 100).",
+    )
+    parser.add_argument(
+        "--stats",
+        action="store_true",
+        help="Summarize local cli-offload cost and token history without spending quota.",
+    )
+    parser.add_argument(
+        "--days",
+        type=int,
+        default=30,
+        help="Lookback window in days for --stats (default: 30; 0 for all time).",
+    )
+    parser.add_argument(
+        "--history-file",
+        help="Override path to JSONL execution history ledger.",
+    )
+    parser.add_argument(
+        "--no-history",
+        action="store_true",
+        help="Do not append execution metadata to history.jsonl.",
+    )
+    parser.add_argument(
+        "--list-worktrees",
+        action="store_true",
+        help="List secondary git worktrees for --cwd with dirty status.",
+    )
+    parser.add_argument(
+        "--cleanup-worktree",
+        help="Safely remove a secondary git worktree by path, basename, or branch.",
+    )
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Pass --force to git worktree remove when used with --cleanup-worktree.",
+    )
+    parser.add_argument(
+        "--smoke-test",
+        action="store_true",
+        help="Run a minimal 1-turn live CLI probe to verify CLI JSON/usage parsing after upgrades.",
     )
     parser.add_argument("--claude-bin", help="Explicit path to claude CLI binary.")
     parser.add_argument("--codex-bin", help="Explicit path to codex CLI binary.")
@@ -999,15 +2386,21 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Isolated git worktree name (required when --mode worktree).",
     )
     parser.add_argument(
+        "--profile",
+        choices=PROFILES,
+        default="balanced",
+        help="Model/effort tier preset: fast, balanced (default), or deep.",
+    )
+    parser.add_argument(
         "--model",
         default=None,
-        help="Model alias/name (Claude defaults to opus; Codex defaults to latest sol).",
+        help="Model alias/name (overrides --profile; 'default' omits flag).",
     )
     parser.add_argument(
         "--effort",
-        choices=("low", "medium", "high", "xhigh", "max", "default"),
-        default="medium",
-        help="Reasoning effort level (default: medium; 'default' omits flag; Codex maps 'max' to 'xhigh').",
+        choices=("low", "medium", "high", "xhigh", "max", "ultra", "default"),
+        default=None,
+        help="Reasoning effort level (overrides --profile; 'default' omits flag; 'ultra' is Codex-only).",
     )
     parser.add_argument("--prompt", help="Inline prompt text.")
     parser.add_argument("--prompt-file", help="Path to UTF-8 prompt file.")
@@ -1028,6 +2421,24 @@ def _build_parser() -> argparse.ArgumentParser:
         "--max-budget-usd",
         type=float,
         help="Optional Claude API budget ceiling.",
+    )
+    parser.add_argument(
+        "--max-turns",
+        type=int,
+        default=None,
+        help="Hard turn limit enforced by stream monitor (also sets Codex 3x tool-step safety cap unless --max-tool-calls is set; exits 125 when exceeded).",
+    )
+    parser.add_argument(
+        "--max-tool-calls",
+        type=int,
+        default=None,
+        help="Hard tool-call limit enforced by stream monitor on Claude/Codex (exits 125 when exceeded).",
+    )
+    parser.add_argument(
+        "--progress-interval",
+        type=float,
+        default=None,
+        help="Stderr heartbeat interval in seconds (default: 15 in text mode, 0 in json mode; 0 disables).",
     )
     parser.add_argument(
         "--timeout",
@@ -1075,44 +2486,13 @@ def _backend_lock(
     lock_dir: Path,
 ):
     """Enforce concurrency = 1 per CLI backend using OS advisory/byte-range file locks."""
-    lock_dir.mkdir(parents=True, exist_ok=True)
     lock_path = lock_dir / f"{backend}.lock"
-    fp = open(lock_path, "a+b")
-    fd = fp.fileno()
-    if os.name == "nt" and os.fstat(fd).st_size == 0:
-        os.write(fd, b"0")
-        fp.flush()
-
-    deadline = time.monotonic() + max(0.0, lock_timeout)
-    acquired = False
-    try:
-        while True:
-            try:
-                if os.name == "nt":
-                    os.lseek(fd, 0, os.SEEK_SET)
-                    msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
-                else:
-                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                acquired = True
-                break
-            except (BlockingIOError, OSError):
-                if time.monotonic() >= deadline:
-                    raise TimeoutError(
-                        f"Timed out after {lock_timeout:g}s waiting for {backend} concurrency lock."
-                    )
-                time.sleep(0.05)
+    with _file_lock(
+        lock_path,
+        lock_timeout=lock_timeout,
+        timeout_message=f"Timed out after {lock_timeout:g}s waiting for {backend} concurrency lock.",
+    ):
         yield
-    finally:
-        if acquired:
-            try:
-                if os.name == "nt":
-                    os.lseek(fd, 0, os.SEEK_SET)
-                    msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
-                else:
-                    fcntl.flock(fd, fcntl.LOCK_UN)
-            except OSError:
-                pass
-        fp.close()
 
 
 def _handle_check(
@@ -1193,10 +2573,401 @@ def _resolve_execution_backend(
     return (None, None)
 
 
+def _handle_scan_size(args: argparse.Namespace) -> int:
+    target = Path(args.cwd or ".").expanduser().resolve()
+    if not target.is_dir():
+        msg = f"Error: --cwd directory does not exist: {target}"
+        if args.format == "json":
+            print(json.dumps({"ok": False, "cwd": str(target), "error": msg}, ensure_ascii=False))
+        else:
+            print(msg, file=sys.stderr)
+        return 2
+    report = scan_repo_size(
+        target,
+        threshold_kb=max(1, int(args.threshold_kb)),
+        threshold_files=max(1, int(args.threshold_files)),
+    )
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    return 0
+
+
+def _handle_stats(args: argparse.Namespace) -> int:
+    history_path = _resolve_history_path(args.history_file)
+    report = _compute_stats(history_path, days=max(0, int(args.days)))
+    if args.format == "json":
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        return 0
+    totals = report["totals"]
+    assert isinstance(totals, dict)
+    window_label = f"last {report['days']}d" if int(report["days"]) > 0 else "all time"  # type: ignore[arg-type]
+    print(f"CLI Offload Stats ({window_label}) | history={report['historyFile']}")
+    print(
+        f"Total: runs={totals['runs']} ok={totals['okRuns']} fail={totals['failedRuns']} "
+        f"rate={float(totals['successRate']) * 100:.1f}% avg_ms={totals['avgDurationMs']} "
+        f"turns={totals['totalTurns']} tools={totals['totalToolCalls']} "
+        f"cost_usd={float(totals['totalCostUsd']):.4f} "
+        f"tokens(in={totals['inputTokens']},cache_write={totals['cacheCreationTokens']},"
+        f"cache_read={totals['cacheReadTokens']},out={totals['outputTokens']})"
+    )
+    by_backend = report["byBackend"]
+    assert isinstance(by_backend, dict)
+    for name in sorted(by_backend):
+        b = by_backend[name]
+        print(
+            f"  - {name}: runs={b['runs']} ok={b['okRuns']} rate={float(b['successRate']) * 100:.1f}% "
+            f"avg_ms={b['avgDurationMs']} cost_usd={float(b['totalCostUsd']):.4f} "
+            f"tokens(in={b['inputTokens']},cache_write={b['cacheCreationTokens']},"
+            f"cache_read={b['cacheReadTokens']},out={b['outputTokens']})"
+        )
+    return 0
+
+
+def _require_git_repo(cwd: str | None) -> str | None:
+    target = str(Path(cwd or ".").expanduser().resolve())
+    try:
+        proc = _run_capture(
+            ["git", "rev-parse", "--show-toplevel"],
+            timeout=10,
+            cwd=target,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if proc.returncode != 0:
+        return None
+    return target
+
+
+def _handle_list_worktrees(args: argparse.Namespace) -> int:
+    repo_cwd = _require_git_repo(args.cwd)
+    if repo_cwd is None:
+        print("Error: --cwd is not inside a git repository.", file=sys.stderr)
+        return 2
+    all_wts = _list_git_worktrees(repo_cwd)
+    secondary: list[dict[str, object]] = []
+    for item in all_wts:
+        if item.get("is_main"):
+            continue
+        wt_path = Path(str(item["path"]))
+        dirty = False
+        if wt_path.is_dir():
+            try:
+                st = _run_capture(["git", "-C", str(wt_path), "status", "--porcelain"], timeout=10)
+                dirty = st.returncode == 0 and bool(st.stdout.strip())
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+        secondary.append(
+            {
+                "path": str(wt_path),
+                "branch": item.get("branch"),
+                "head": item.get("head"),
+                "dirty": dirty,
+            }
+        )
+    if args.format == "json":
+        print(json.dumps({"ok": True, "cwd": repo_cwd, "worktrees": secondary}, ensure_ascii=False, indent=2))
+        return 0
+    if not secondary:
+        print("No secondary git worktrees found.")
+        return 0
+    for item in secondary:
+        print(f"- {item['path']} branch={item['branch'] or '-'} dirty={item['dirty']}")
+    return 0
+
+
+def _handle_cleanup_worktree(args: argparse.Namespace) -> int:
+    repo_cwd = _require_git_repo(args.cwd)
+    if repo_cwd is None:
+        print("Error: --cwd is not inside a git repository.", file=sys.stderr)
+        return 2
+    target = str(args.cleanup_worktree or "").strip()
+    if not target:
+        print("Error: --cleanup-worktree requires a non-empty target.", file=sys.stderr)
+        return 2
+    all_wts = _list_git_worktrees(repo_cwd)
+    target_resolved: str | None = None
+    try:
+        target_resolved = str(Path(target).expanduser().resolve())
+    except OSError:
+        target_resolved = None
+
+    matches: list[dict[str, object]] = []
+    for item in all_wts:
+        wt_path = str(item["path"])
+        branch = item.get("branch") if isinstance(item.get("branch"), str) else ""
+        if (
+            (target_resolved and wt_path == target_resolved)
+            or Path(wt_path).name == target
+            or (branch and branch == target)
+        ):
+            matches.append(item)
+
+    if not matches:
+        print(f"Error: worktree not found: {target}", file=sys.stderr)
+        return 2
+    if any(bool(m.get("is_main")) for m in matches):
+        print("Error: refusing to remove the main git worktree.", file=sys.stderr)
+        return 2
+    if len(matches) > 1:
+        print(f"Error: ambiguous worktree target '{target}'; pass full path.", file=sys.stderr)
+        return 2
+
+    chosen = matches[0]
+    wt_path_str = str(chosen["path"])
+    cmd = ["git", "worktree", "remove"]
+    if args.force:
+        cmd.append("--force")
+    cmd.append(wt_path_str)
+    try:
+        proc = _run_capture(cmd, timeout=30, cwd=repo_cwd)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        print(f"Error removing worktree: {exc}", file=sys.stderr)
+        return 1
+    if proc.returncode != 0:
+        err = (proc.stderr or proc.stdout).strip() or f"git worktree remove exited with {proc.returncode}"
+        if args.format == "json":
+            print(json.dumps({"ok": False, "path": wt_path_str, "error": err}, ensure_ascii=False))
+        else:
+            print(f"Error: {err}", file=sys.stderr)
+        return 1
+    if args.format == "json":
+        print(json.dumps({"ok": True, "removed": wt_path_str, "branch": chosen.get("branch")}, ensure_ascii=False))
+    else:
+        print(f"Removed git worktree: {wt_path_str} (branch={chosen.get('branch') or '-'})")
+    return 0
+
+
+def _execute_worker_once(
+    *,
+    backend: str,
+    binary: Path,
+    args: argparse.Namespace,
+    prompt: str,
+    progress_interval: float,
+) -> tuple[subprocess.CompletedProcess[str], dict]:
+    started_at = time.monotonic()
+    if backend == "claude":
+        cmd = build_claude_command(binary, args)
+        child_env = (
+            _safe_git_read_env()
+            if (args.mode == "readonly" and args.allow_git_read)
+            else None
+        )
+        with contextlib.ExitStack() as stack:
+            effective_cwd = args.cwd
+            if args.mode == "cold":
+                cold_dir = stack.enter_context(
+                    tempfile.TemporaryDirectory(
+                        prefix="cli-worker-claude-cold-",
+                        ignore_cleanup_errors=True,
+                    )
+                )
+                effective_cwd = cold_dir
+            proc = _run_stream(
+                cmd,
+                backend="claude",
+                timeout=args.timeout,
+                cwd=effective_cwd,
+                prompt=prompt,
+                max_turns=args.max_turns,
+                max_tool_calls=getattr(args, "max_tool_calls", None),
+                progress_interval=progress_interval,
+                env=child_env,
+            )
+        summary = parse_claude_json(proc.stdout)
+    else:
+        codex_prompt = prompt
+        if args.append_system_prompt:
+            codex_prompt = (
+                f"[Additional Instructions]\n{args.append_system_prompt}\n\n"
+                f"[Task]\n{prompt}"
+            )
+        with tempfile.TemporaryDirectory(
+            prefix="cli-worker-codex-",
+            ignore_cleanup_errors=True,
+        ) as tmp_dir:
+            tmp_path = Path(tmp_dir)
+            last_msg_file = tmp_path / "last_message.txt"
+            cold_cwd: str | None = None
+            if args.mode == "cold":
+                cold_dir = tmp_path / "cold-empty-workspace"
+                cold_dir.mkdir(parents=True, exist_ok=True)
+                cold_cwd = str(cold_dir)
+            effective_cwd = cold_cwd if args.mode == "cold" else args.cwd
+            cmd = build_codex_command(
+                binary,
+                args,
+                last_message_file=last_msg_file,
+                effective_cwd=effective_cwd,
+            )
+            proc = _run_stream(
+                cmd,
+                backend="codex",
+                timeout=args.timeout,
+                cwd=effective_cwd,
+                prompt=codex_prompt,
+                max_turns=args.max_turns,
+                max_tool_calls=getattr(args, "max_tool_calls", None),
+                progress_interval=progress_interval,
+            )
+            summary = parse_codex_output(proc.stdout, last_msg_file)
+
+    if summary.get("duration_ms") is None:
+        summary["duration_ms"] = int((time.monotonic() - started_at) * 1000)
+    return (proc, summary)
+
+
+def _handle_smoke_test(
+    args: argparse.Namespace,
+    claude_bin: Path | None,
+    codex_bin: Path | None,
+) -> int:
+    readiness_timeout = min(args.timeout, 30)
+    targets: list[tuple[str, Path]] = []
+    if args.backend in ("auto", "claude") and claude_bin is not None:
+        if check_claude_readiness(claude_bin, timeout=readiness_timeout)["ok"]:
+            targets.append(("claude", claude_bin))
+    if args.backend in ("auto", "codex") and codex_bin is not None:
+        if check_codex_readiness(codex_bin, timeout=readiness_timeout)["ok"]:
+            targets.append(("codex", codex_bin))
+
+    if not targets:
+        msg = "No ready CLI backend available for --smoke-test (run --check first)."
+        if args.format == "json":
+            print(json.dumps({"ok": False, "results": {}, "error": msg}, ensure_ascii=False))
+        else:
+            print(f"Error: {msg}", file=sys.stderr)
+        return 1
+
+    lock_dir = _resolve_lock_dir(args.lock_dir)
+    probe_timeout = min(max(args.timeout, 1), 90)
+    results: dict[str, dict[str, object]] = {}
+    all_ok = True
+
+    for backend, binary in targets:
+        probe_args = argparse.Namespace(
+            mode="cold",
+            allow_git_read=False,
+            worktree_name=None,
+            profile="fast",
+            model=args.model,
+            effort=args.effort,
+            append_system_prompt=None,
+            cwd=args.cwd,
+            add_dir=None,
+            allowed_tools=None,
+            resume=None,
+            persist_session=False,
+            max_budget_usd=args.max_budget_usd,
+            max_turns=2,
+            max_tool_calls=None,
+            timeout=probe_timeout,
+        )
+        eff_model, eff_effort = _resolve_profile_model_effort(
+            backend, "fast", args.model, args.effort
+        )
+        try:
+            with _backend_lock(backend, lock_timeout=float(probe_timeout), lock_dir=lock_dir):
+                proc, summary = _execute_worker_once(
+                    backend=backend,
+                    binary=binary,
+                    args=probe_args,
+                    prompt="Reply with exactly: OK",
+                    progress_interval=0.0,
+                )
+            passed = (
+                proc.returncode == 0
+                and not summary["is_error"]
+                and bool(str(summary["result"]).strip())
+            )
+            display_model = _format_display_model(
+                str(summary.get("resolved_model")) if summary.get("resolved_model") else eff_model
+            )
+            results[backend] = {
+                "ok": passed,
+                "model": display_model,
+                "effort": eff_effort or "default",
+                "exitCode": proc.returncode,
+                "durationMs": summary["duration_ms"],
+                "numTurns": summary["num_turns"],
+                "toolCalls": summary.get("tool_calls"),
+                "totalCostUsd": summary["total_cost_usd"],
+                "usageParsed": summary["usage"] is not None,
+                "usage": summary["usage"],
+                "resultPreview": str(summary["result"]).strip()[:80],
+                "error": None if passed else (proc.stderr.strip() or summary.get("error_message") or "empty result"),
+            }
+            if not passed:
+                all_ok = False
+        except Exception as exc:
+            all_ok = False
+            results[backend] = {
+                "ok": False,
+                "model": _format_display_model(eff_model),
+                "effort": eff_effort or "default",
+                "error": str(exc),
+            }
+
+    if args.format == "json":
+        print(json.dumps({"ok": all_ok, "results": results}, ensure_ascii=False, indent=2))
+    else:
+        for backend, info in results.items():
+            if info.get("ok"):
+                print(
+                    f"[smoke-test] {backend}: PASS model={info['model']} "
+                    f"duration={info.get('durationMs')}ms usage_parsed={info.get('usageParsed')} "
+                    f"cost_usd={info.get('totalCostUsd')} preview={info.get('resultPreview')!r}"
+                )
+            else:
+                print(f"[smoke-test] {backend}: FAIL error={info.get('error')}")
+    return 0 if all_ok else 1
+
+
+def _build_history_record(
+    *,
+    backend: str,
+    args: argparse.Namespace,
+    reported_model: str,
+    effective_effort: str | None,
+    ok: bool,
+    exit_code: int,
+    summary: Mapping[str, object],
+) -> dict[str, object]:
+    cwd_name = Path(args.cwd).name if args.cwd else Path.cwd().name
+    return {
+        "ts": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "backend": backend,
+        "mode": args.mode,
+        "profile": args.profile,
+        "model": reported_model,
+        "effort": effective_effort or "default",
+        "ok": ok,
+        "exit_code": exit_code,
+        "duration_ms": summary.get("duration_ms"),
+        "turns": summary.get("num_turns"),
+        "tool_calls": summary.get("tool_calls"),
+        "total_cost_usd": summary.get("total_cost_usd"),
+        "usage": summary.get("usage"),
+        "cwd_name": cwd_name,
+        "session_id": summary.get("session_id"),
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     _configure_utf8_io()
     parser = _build_parser()
     args = parser.parse_args(argv)
+
+    if args.scan_size:
+        return _handle_scan_size(args)
+
+    if args.stats:
+        return _handle_stats(args)
+
+    if args.list_worktrees:
+        return _handle_list_worktrees(args)
+
+    if args.cleanup_worktree is not None:
+        return _handle_cleanup_worktree(args)
 
     claude_bin = discover_claude_binary(args.claude_bin)
     codex_bin = discover_codex_binary(args.codex_bin)
@@ -1206,6 +2977,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.print_login_cmd:
         return _handle_print_login_cmd(args, claude_bin, codex_bin)
+
+    if args.smoke_test:
+        return _handle_smoke_test(args, claude_bin, codex_bin)
 
     backend, binary = _resolve_execution_backend(args.backend, claude_bin, codex_bin)
     if backend is None or binary is None:
@@ -1231,10 +3005,10 @@ def main(argv: list[str] | None = None) -> int:
         print("Error: prompt is empty. Provide --prompt, --prompt-file, or stdin.", file=sys.stderr)
         return 2
 
-    if backend == "claude":
-        reported_model = "opus" if args.model is None else args.model
-    else:
-        reported_model = _resolve_codex_model(args.model) or "default"
+    resolved_model, effective_effort = _resolve_profile_model_effort(
+        backend, args.profile, args.model, args.effort
+    )
+    reported_model = _format_display_model(resolved_model)
 
     lock_dir = _resolve_lock_dir(args.lock_dir)
     effective_lock_timeout = (
@@ -1242,57 +3016,53 @@ def main(argv: list[str] | None = None) -> int:
         if args.lock_timeout is None
         else max(0.0, float(args.lock_timeout))
     )
+    effective_progress = (
+        (0.0 if args.format == "json" else 15.0)
+        if args.progress_interval is None
+        else max(0.0, float(args.progress_interval))
+    )
+    history_enabled = not _history_disabled(args)
+    history_path = _resolve_history_path(args.history_file)
+    before_wt_paths = (
+        {str(item["path"]) for item in _list_git_worktrees(args.cwd)}
+        if args.mode == "worktree"
+        else set()
+    )
 
+    run_started_at: float | None = None
     try:
         with _backend_lock(backend, lock_timeout=effective_lock_timeout, lock_dir=lock_dir):
-            if backend == "claude":
-                cmd = build_claude_command(binary, args)
-                started_at = time.monotonic()
-                proc = _run_capture(cmd, timeout=args.timeout, cwd=args.cwd, prompt=prompt)
-                summary = parse_claude_json(proc.stdout)
-                if summary.get("duration_ms") is None:
-                    summary["duration_ms"] = int((time.monotonic() - started_at) * 1000)
-            else:
-                codex_prompt = prompt
-                if args.append_system_prompt:
-                    codex_prompt = (
-                        f"[Additional Instructions]\n{args.append_system_prompt}\n\n"
-                        f"[Task]\n{prompt}"
-                    )
-                with tempfile.TemporaryDirectory(prefix="cli-worker-codex-") as tmp_dir:
-                    tmp_path = Path(tmp_dir)
-                    last_msg_file = tmp_path / "last_message.txt"
-                    cold_cwd: str | None = None
-                    if args.mode == "cold":
-                        cold_dir = tmp_path / "cold-empty-workspace"
-                        cold_dir.mkdir(parents=True, exist_ok=True)
-                        cold_cwd = str(cold_dir)
-                    effective_cwd = cold_cwd if args.mode == "cold" else args.cwd
-                    cmd = build_codex_command(
-                        binary,
-                        args,
-                        last_message_file=last_msg_file,
-                        effective_cwd=effective_cwd,
-                    )
-                    started_at = time.monotonic()
-                    proc = _run_capture(
-                        cmd,
-                        timeout=args.timeout,
-                        cwd=effective_cwd,
-                        prompt=codex_prompt,
-                    )
-                    summary = parse_codex_output(proc.stdout, last_msg_file)
-                    if summary.get("duration_ms") is None:
-                        summary["duration_ms"] = int((time.monotonic() - started_at) * 1000)
+            run_started_at = time.monotonic()
+            proc, summary = _execute_worker_once(
+                backend=backend,
+                binary=binary,
+                args=args,
+                prompt=prompt,
+                progress_interval=effective_progress,
+            )
     except ValueError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
-    except (subprocess.TimeoutExpired, TimeoutError) as exc:
-        msg = (
-            str(exc)
-            if isinstance(exc, TimeoutError)
-            else f"{backend} CLI timed out after {args.timeout}s."
+    except MaxTurnsExceededError as exc:
+        partial_summary = (
+            parse_claude_json(exc.stdout)
+            if backend == "claude"
+            else parse_codex_output(exc.stdout)
         )
+        msg = str(exc)
+        if history_enabled:
+            _append_history(
+                history_path,
+                _build_history_record(
+                    backend=backend,
+                    args=args,
+                    reported_model=reported_model,
+                    effective_effort=effective_effort,
+                    ok=False,
+                    exit_code=125,
+                    summary=partial_summary,
+                ),
+            )
         if args.format == "json":
             print(
                 json.dumps(
@@ -1300,13 +3070,67 @@ def main(argv: list[str] | None = None) -> int:
                         "ok": False,
                         "backend": backend,
                         "mode": args.mode,
+                        "profile": args.profile,
                         "model": reported_model,
+                        "effort": effective_effort or "default",
+                        "binary": str(binary),
+                        "result": "",
+                        "is_error": True,
+                        "session_id": partial_summary.get("session_id"),
+                        "duration_ms": partial_summary.get("duration_ms"),
+                        "num_turns": partial_summary.get("num_turns"),
+                        "tool_calls": partial_summary.get("tool_calls"),
+                        "total_cost_usd": partial_summary.get("total_cost_usd"),
+                        "usage": partial_summary.get("usage"),
+                        "stderr": msg,
+                    },
+                    ensure_ascii=False,
+                )
+            )
+        else:
+            print(f"Error: {msg}", file=sys.stderr)
+        return 125
+    except (subprocess.TimeoutExpired, TimeoutError) as exc:
+        elapsed_ms = (
+            int((time.monotonic() - run_started_at) * 1000)
+            if run_started_at is not None
+            else None
+        )
+        msg = (
+            str(exc)
+            if isinstance(exc, TimeoutError)
+            else f"{backend} CLI timed out after {args.timeout}s."
+        )
+        if history_enabled:
+            _append_history(
+                history_path,
+                _build_history_record(
+                    backend=backend,
+                    args=args,
+                    reported_model=reported_model,
+                    effective_effort=effective_effort,
+                    ok=False,
+                    exit_code=124,
+                    summary={"duration_ms": elapsed_ms},
+                ),
+            )
+        if args.format == "json":
+            print(
+                json.dumps(
+                    {
+                        "ok": False,
+                        "backend": backend,
+                        "mode": args.mode,
+                        "profile": args.profile,
+                        "model": reported_model,
+                        "effort": effective_effort or "default",
                         "binary": str(binary),
                         "result": "",
                         "is_error": True,
                         "session_id": None,
-                        "duration_ms": None,
+                        "duration_ms": elapsed_ms,
                         "num_turns": None,
+                        "tool_calls": None,
                         "total_cost_usd": None,
                         "usage": None,
                         "stderr": msg,
@@ -1322,38 +3146,86 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     ok = proc.returncode == 0 and not summary["is_error"]
+    exit_code = 0 if ok else 1
+    if summary.get("resolved_model"):
+        reported_model = _format_display_model(str(summary["resolved_model"]))
     stderr_text = proc.stderr.strip()
     if not ok and summary.get("error_message"):
         stderr_text = "\n".join(part for part in (summary["error_message"], stderr_text) if part)
+
+    worktree_info = (
+        _find_created_worktree(
+            args.cwd,
+            before_wt_paths,
+            args.worktree_name,
+            allow_unmatched_single=(ok and backend != "claude"),
+        )
+        if args.mode == "worktree"
+        else None
+    )
+
+    if history_enabled:
+        _append_history(
+            history_path,
+            _build_history_record(
+                backend=backend,
+                args=args,
+                reported_model=reported_model,
+                effective_effort=effective_effort,
+                ok=ok,
+                exit_code=exit_code,
+                summary=summary,
+            ),
+        )
 
     if args.format == "json":
         payload = {
             "ok": ok,
             "backend": backend,
             "mode": args.mode,
+            "profile": args.profile,
             "model": reported_model,
+            "effort": effective_effort or "default",
             "binary": str(binary),
             "result": summary["result"],
             "is_error": summary["is_error"],
             "session_id": summary["session_id"],
             "duration_ms": summary["duration_ms"],
             "num_turns": summary["num_turns"],
+            "tool_calls": summary.get("tool_calls"),
             "total_cost_usd": summary["total_cost_usd"],
             "usage": summary["usage"],
             "stderr": stderr_text,
         }
+        if worktree_info is not None:
+            payload["worktree"] = worktree_info
         print(json.dumps(payload, ensure_ascii=False))
     else:
         if summary["result"]:
             print(summary["result"])
         elif not ok and stderr_text:
             print(stderr_text, file=sys.stderr)
-        meta = _format_worker_meta(backend, ok, args.mode, reported_model, summary)
+        if worktree_info is not None:
+            print(
+                f"[cli-worker] worktree path={worktree_info['path']} "
+                f"branch={worktree_info['branch'] or '-'}",
+                file=sys.stderr,
+            )
+            if worktree_info.get("diff_stat"):
+                print(f"[cli-worker] worktree diff:\n{worktree_info['diff_stat']}", file=sys.stderr)
+        meta = _format_worker_meta(
+            backend,
+            ok,
+            args.mode,
+            reported_model,
+            summary,
+            effort=effective_effort,
+        )
         print(meta, file=sys.stderr)
         if not ok and stderr_text and summary["result"]:
             print(stderr_text, file=sys.stderr)
 
-    return 0 if ok else 1
+    return exit_code
 
 
 if __name__ == "__main__":
