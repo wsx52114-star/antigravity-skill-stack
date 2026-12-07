@@ -28,7 +28,9 @@ upstream `skills/engineering/*` to local `skills/software/*`),
 `projectOwned` paths (including `skills/productivity/README.md` and
 `skills/software/README.md`), and excluded skills/docs that must not enter the
 direct runtime checkout. During composition, index lines for excluded skills
-are removed from imported category READMEs (`in-progress` and `misc`).
+are removed from imported category READMEs (`in-progress` and `misc`), and
+imported `skills/in-progress/*/SKILL.md` files have
+`disable-model-invocation: true` enforced.
 `upstream-lock.json` records the source commit and composed local file inventory.
 
 The project-owned `skills/security/security-audit/` subtree is managed separately
