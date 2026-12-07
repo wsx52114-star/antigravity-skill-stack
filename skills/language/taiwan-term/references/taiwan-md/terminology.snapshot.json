@@ -1,13 +1,13 @@
 {
   "schema_version": 1,
   "source": {
-    "commit": "2c009533519d88a0e58522726c05210766bfc688",
+    "commit": "52e88828f0029251ee34a5cb37749ab223fe9b66",
     "repository": "https://github.com/frank890417/taiwan-md"
   },
   "statistics": {
     "severity_a": 30,
     "severity_b": 12,
-    "terms": 2297
+    "terms": 2303
   },
   "terms": [
     {
@@ -1988,8 +1988,7 @@
       "fork_type": "A",
       "source_file": "佛系.yaml",
       "taiwan": [
-        "佛系",
-        "已在地化；近似「隨緣」「厭世代」語感"
+        "佛系"
       ]
     },
     {
@@ -2551,8 +2550,7 @@
       "fork_type": "C",
       "source_file": "偷感.yaml",
       "taiwan": [
-        "無公認對應",
-        "做事怕被注意的彆扭感"
+        "無公認對應"
       ]
     },
     {
@@ -3194,8 +3192,7 @@
     },
     {
       "china": [
-        "具體",
-        "給我具體時間、具體怎麼說"
+        "具體"
       ],
       "detection": null,
       "fork_type": "F",
@@ -4700,11 +4697,11 @@
         "受眾"
       ],
       "detection": null,
-      "fork_type": "B",
+      "fork_type": "F",
       "source_file": "閱聽人.yaml",
       "taiwan": [
         "閱聽人",
-        "目標受眾"
+        "受眾"
       ]
     },
     {
@@ -5072,6 +5069,17 @@
       "taiwan": [
         "坐我隔壁的同學",
         "無單詞對應"
+      ]
+    },
+    {
+      "china": [
+        "吐槽"
+      ],
+      "detection": null,
+      "fork_type": "semantic",
+      "source_file": "吐槽.yaml",
+      "taiwan": [
+        "吐槽"
       ]
     },
     {
@@ -7048,8 +7056,7 @@
       "fork_type": "E",
       "source_file": "奧步.yaml",
       "taiwan": [
-        "奧步",
-        "台語「歹步」音轉，指卑劣手段"
+        "奧步"
       ]
     },
     {
@@ -8479,6 +8486,18 @@
     },
     {
       "china": [
+        "工位"
+      ],
+      "detection": null,
+      "fork_type": "A",
+      "source_file": "工位.yaml",
+      "taiwan": [
+        "位子",
+        "座位"
+      ]
+    },
+    {
+      "china": [
         "工作組"
       ],
       "detection": null,
@@ -8857,8 +8876,7 @@
       "fork_type": "C",
       "source_file": "帶貨.yaml",
       "taiwan": [
-        "直播帶貨",
-        "整詞借用，無獨立台灣譯詞"
+        "直播帶貨"
       ]
     },
     {
@@ -10045,6 +10063,19 @@
     },
     {
       "china": [
+        "我對象"
+      ],
+      "detection": null,
+      "fork_type": "E",
+      "source_file": "我對象.yaml",
+      "taiwan": [
+        "男朋友",
+        "女朋友",
+        "另一半"
+      ]
+    },
+    {
+      "china": [
         "我的文檔"
       ],
       "detection": null,
@@ -10521,6 +10552,19 @@
     },
     {
       "china": [
+        "投屏"
+      ],
+      "detection": null,
+      "fork_type": "A",
+      "source_file": "投屏.yaml",
+      "taiwan": [
+        "投放",
+        "投影",
+        "鏡射"
+      ]
+    },
+    {
+      "china": [
         "抖色"
       ],
       "detection": null,
@@ -10744,8 +10788,7 @@
     },
     {
       "china": [
-        "挺",
-        "挺好的、挺不錯的"
+        "挺"
       ],
       "detection": null,
       "fork_type": "F",
@@ -11987,6 +12030,19 @@
     },
     {
       "china": [
+        "數據流",
+        "流",
+        "流媒體"
+      ],
+      "detection": null,
+      "fork_type": "F",
+      "source_file": "串流.yaml",
+      "taiwan": [
+        "串流"
+      ]
+    },
+    {
+      "china": [
         "數據清洗"
       ],
       "detection": null,
@@ -12170,6 +12226,19 @@
       "source_file": "文書處理器.yaml",
       "taiwan": [
         "文書處理器"
+      ]
+    },
+    {
+      "china": [
+        "文旦",
+        "柚子"
+      ],
+      "detection": null,
+      "fork_type": "semantic",
+      "source_file": "文旦.yaml",
+      "taiwan": [
+        "文旦",
+        "柚子"
       ]
     },
     {
@@ -14731,8 +14800,7 @@
     },
     {
       "china": [
-        "流量",
-        "流量明星、蹭流量、流量密碼"
+        "流量"
       ],
       "detection": null,
       "fork_type": "C",
@@ -15059,8 +15127,7 @@
     },
     {
       "china": [
-        "漂亮飯",
-        "吃漂亮飯、漂亮餐"
+        "漂亮飯"
       ],
       "detection": null,
       "fork_type": "C",
@@ -15463,8 +15530,7 @@
       "fork_type": "E",
       "source_file": "燒心.yaml",
       "taiwan": [
-        "燒心",
-        "梗語，進行中"
+        "燒心"
       ]
     },
     {
@@ -15568,8 +15634,7 @@
     },
     {
       "china": [
-        "牛逼",
-        "牛B、牛批、NB"
+        "牛逼"
       ],
       "detection": null,
       "fork_type": "E",
@@ -17812,8 +17877,7 @@
       "source_file": "種草.yaml",
       "taiwan": [
         "推坑",
-        "生火",
-        "拔草＝滅火、退坑"
+        "生火"
       ]
     },
     {
@@ -17972,15 +18036,13 @@
     },
     {
       "china": [
-        "窩心（部分北方語境為貶義，鬱悶",
-        "窩囊之意）"
+        "窩心"
       ],
       "detection": null,
       "fork_type": "E",
       "source_file": "窩心.yaml",
       "taiwan": [
-        "窩心",
-        "暖心義；南方固有用法"
+        "窩心"
       ]
     },
     {
@@ -18326,6 +18388,18 @@
     },
     {
       "china": [
+        "米"
+      ],
+      "detection": null,
+      "fork_type": "semantic",
+      "source_file": "米（長度）.yaml",
+      "taiwan": [
+        "公尺",
+        "米"
+      ]
+    },
+    {
+      "china": [
         "粉絲",
         "食物義"
       ],
@@ -18444,8 +18518,7 @@
     },
     {
       "china": [
-        "素質",
-        "國民素質、素質教育"
+        "素質"
       ],
       "detection": null,
       "fork_type": "F",
@@ -18759,8 +18832,7 @@
       "fork_type": "E",
       "source_file": "網紅.yaml",
       "taiwan": [
-        "網紅",
-        "已通用；早期說「部落客」「網路名人」"
+        "網紅"
       ]
     },
     {
@@ -19288,6 +19360,17 @@
     },
     {
       "china": [
+        "老年友好型"
+      ],
+      "detection": null,
+      "fork_type": "C",
+      "source_file": "老年友好型.yaml",
+      "taiwan": [
+        "高齡友善"
+      ]
+    },
+    {
+      "china": [
         "老年痴呆"
       ],
       "detection": null,
@@ -19580,8 +19663,7 @@
     },
     {
       "china": [
-        "腦子",
-        "腦子好使、腦子進水"
+        "腦子"
       ],
       "detection": null,
       "fork_type": "F",
@@ -20700,6 +20782,18 @@
     },
     {
       "china": [
+        "西蘭花"
+      ],
+      "detection": null,
+      "fork_type": "F",
+      "source_file": "西蘭花.yaml",
+      "taiwan": [
+        "青花菜",
+        "綠花椰菜"
+      ]
+    },
+    {
+      "china": [
         "覆選框"
       ],
       "detection": null,
@@ -21226,6 +21320,18 @@
     },
     {
       "china": [
+        "誤區"
+      ],
+      "detection": null,
+      "fork_type": "A",
+      "source_file": "誤區.yaml",
+      "taiwan": [
+        "錯誤",
+        "錯誤觀念"
+      ]
+    },
+    {
+      "china": [
         "調制解調器"
       ],
       "detection": null,
@@ -21504,8 +21610,7 @@
     },
     {
       "china": [
-        "谷子（吃谷",
-        "谷店）"
+        "谷子"
       ],
       "detection": null,
       "fork_type": "A",
@@ -22452,6 +22557,17 @@
     },
     {
       "china": [
+        "返工"
+      ],
+      "detection": null,
+      "fork_type": "A",
+      "source_file": "返工.yaml",
+      "taiwan": [
+        "重工"
+      ]
+    },
+    {
+      "china": [
         "返现"
       ],
       "detection": null,
@@ -23069,8 +23185,7 @@
     },
     {
       "china": [
-        "邪修",
-        "邪修做飯、邪修健身"
+        "邪修"
       ],
       "detection": null,
       "fork_type": "C",
@@ -23133,8 +23248,7 @@
       "fork_type": "C",
       "source_file": "配得感.yaml",
       "taiwan": [
-        "自我價值感",
-        "心理學：deservingness"
+        "自我價值感"
       ]
     },
     {
@@ -24343,8 +24457,7 @@
       "fork_type": "E",
       "source_file": "青提.yaml",
       "taiwan": [
-        "葡萄",
-        "青提為港澳固有稱法"
+        "葡萄"
       ]
     },
     {
@@ -25254,8 +25367,7 @@
     },
     {
       "china": [
-        "體現",
-        "充分體現、體現了"
+        "體現"
       ],
       "detection": null,
       "fork_type": "F",
@@ -25829,63 +25941,6 @@
       "source_file": "龍傲天.yaml",
       "taiwan": [
         "開掛仔"
-      ]
-    },
-    {
-      "china": [
-        "（數據）流",
-        "流媒體"
-      ],
-      "detection": null,
-      "fork_type": "F",
-      "source_file": "串流.yaml",
-      "taiwan": [
-        "串流"
-      ]
-    },
-    {
-      "china": [
-        "（無直接對應）"
-      ],
-      "detection": null,
-      "fork_type": "D",
-      "source_file": "八家將.yaml",
-      "taiwan": [
-        "八家將"
-      ]
-    },
-    {
-      "china": [
-        "（無直接對應）"
-      ],
-      "detection": null,
-      "fork_type": "C",
-      "source_file": "悠遊付.yaml",
-      "taiwan": [
-        "悠遊付"
-      ]
-    },
-    {
-      "china": [
-        "（無直接對應）"
-      ],
-      "detection": null,
-      "fork_type": "D",
-      "source_file": "陣頭.yaml",
-      "taiwan": [
-        "陣頭"
-      ]
-    },
-    {
-      "china": [
-        "（無：「假貨」是台灣本有的詞，兩岸通用，不構成用語對照）"
-      ],
-      "detection": null,
-      "fork_type": "B",
-      "source_file": "仿冒品.yaml",
-      "taiwan": [
-        "仿冒品",
-        "假貨"
       ]
     }
   ]
