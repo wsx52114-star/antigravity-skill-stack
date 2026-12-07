@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { spawn, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -414,12 +414,12 @@ print(json.dumps({
     const res = spawnSync(python, ["-B", "-c", probe], { encoding: "utf8" });
     assert.equal(res.status, 0, res.stderr || res.error?.message);
     const parsed = JSON.parse(res.stdout);
-    assert.equal(path.resolve(parsed.claude_latest), path.resolve(latestClaude));
-    assert.equal(path.resolve(parsed.claude_env), path.resolve(envClaude));
-    assert.equal(path.resolve(parsed.claude_explicit), path.resolve(overrideClaude));
-    assert.equal(path.resolve(parsed.codex_latest), path.resolve(latestCodex));
-    assert.equal(path.resolve(parsed.codex_env), path.resolve(envCodex));
-    assert.equal(path.resolve(parsed.codex_explicit), path.resolve(overrideCodex));
+    assert.equal(realpathSync.native(parsed.claude_latest), realpathSync.native(latestClaude));
+    assert.equal(realpathSync.native(parsed.claude_env), realpathSync.native(envClaude));
+    assert.equal(realpathSync.native(parsed.claude_explicit), realpathSync.native(overrideClaude));
+    assert.equal(realpathSync.native(parsed.codex_latest), realpathSync.native(latestCodex));
+    assert.equal(realpathSync.native(parsed.codex_env), realpathSync.native(envCodex));
+    assert.equal(realpathSync.native(parsed.codex_explicit), realpathSync.native(overrideCodex));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
