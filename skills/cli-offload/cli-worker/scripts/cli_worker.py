@@ -19,7 +19,7 @@ import threading
 import time
 from collections.abc import Iterable, Mapping
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 if os.name == "nt":
     import msvcrt
@@ -476,7 +476,7 @@ class MaxTurnsExceededError(RuntimeError):
 
 def _windows_taskkill_path() -> str:
     system_root = os.environ.get("SystemRoot") or os.environ.get("WINDIR") or r"C:\Windows"
-    return str(Path(system_root) / "System32" / "taskkill.exe")
+    return str(PureWindowsPath(system_root) / "System32" / "taskkill.exe")
 
 
 def _terminate_process(proc: subprocess.Popen[str], *, force_tree: bool = False) -> None:
