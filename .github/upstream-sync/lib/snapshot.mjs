@@ -90,6 +90,20 @@ export function parseSkillFrontmatter(content) {
   };
 }
 
+export function requireExplicitInvocation(content, label = "SKILL.md") {
+  const matched = matchFrontmatter(content);
+  if (!matched) throw new Error(`Invalid ${label}: YAML frontmatter is required`);
+  if (/^disable-model-invocation:[ \t]*true[ \t]*\r?$/m.test(matched.body)) return content;
+  const newline = content.includes("\r\n") ? "\r\n" : "\n";
+  let frontmatter = matched.body;
+  if (/^disable-model-invocation:/m.test(frontmatter)) {
+    frontmatter = frontmatter.replace(/^disable-model-invocation:[^\r\n]*/m, "disable-model-invocation: true");
+  } else {
+    frontmatter += `${newline}disable-model-invocation: true`;
+  }
+  return `---${newline}${frontmatter}${newline}---${matched.rest}`;
+}
+
 export function listRegularFiles(root, directory = root, result = [], ignoreSymlink = () => false) {
   if (!existsSync(directory)) return result;
   if (lstatSync(directory).isSymbolicLink()) {

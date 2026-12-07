@@ -35,7 +35,7 @@
 | `.agents/`、`.changeset/`、`.claude-plugin/`、`.out-of-scope/`、`scripts/`、`package*.json`、`CLAUDE.md`、`CHANGELOG.md` | 排除 | 避免 nested `.agents`、其他工具封裝檔或上游維護工具混入。 |
 | `.github/workflows/`、`.gitignore`、`CONTEXT.md`、`README.md` | 自行維護 | 必須符合本儲存庫架構與索引格式。 |
 
-`in-progress` 與 `misc` 的分類 `README.md` 會移除被排除項目的索引列與其他工具的呼叫說明；`skills/productivity/README.md` 與 `skills/software/README.md` 由共用索引工具維護；`docs/**` 除排除清單與 `docs/security/**` 外維持上游原文。
+`in-progress` 與 `misc` 的分類 `README.md` 會移除被排除項目的索引列與其他工具的呼叫說明，且匯入的 `skills/in-progress/*/SKILL.md` 會由 adapter 自動確保加上 `disable-model-invocation: true`；`skills/productivity/README.md` 與 `skills/software/README.md` 由共用索引工具維護；`docs/**` 除排除清單與 `docs/security/**` 外維持上游原文。
 
 #### 2. 獨立上游來源
 

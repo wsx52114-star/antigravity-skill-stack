@@ -148,3 +148,99 @@ test("empty or invalid upstream snapshots are rejected without deleting files", 
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("in-progress skills enforce explicit invocation without altering stable skills", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "antigravity-in-progress-explicit-"));
+  try {
+    const repo = path.join(root, "repo");
+    const snapshot = path.join(root, "snapshot");
+    mkdirSync(path.join(repo, ".github", "upstream-sync"), { recursive: true });
+    writeFileSync(path.join(repo, "README.md"), "project readme\n");
+    git(repo, "init");
+    git(repo, "config", "user.name", "Test");
+    git(repo, "config", "user.email", "test@example.com");
+    git(repo, "add", ".");
+    git(repo, "commit", "-m", "before");
+
+    mkdirSync(path.join(snapshot, "skills", "engineering", "tdd"), { recursive: true });
+    mkdirSync(path.join(snapshot, "skills", "in-progress", "perfect-docs"), { recursive: true });
+    mkdirSync(path.join(snapshot, "skills", "in-progress", "draft-crlf"), { recursive: true });
+    mkdirSync(path.join(snapshot, "skills", "in-progress", "already-explicit"), { recursive: true });
+    writeFileSync(path.join(snapshot, "LICENSE"), "MIT\n");
+    writeFileSync(path.join(snapshot, "skills", "engineering", "tdd", "SKILL.md"), "---\nname: tdd\ndescription: Test.\n---\n");
+    writeFileSync(
+      path.join(snapshot, "skills", "in-progress", "perfect-docs", "SKILL.md"),
+      "---\nname: perfect-docs\ndescription: Docs.\n---\n\n# Perfect Docs\n",
+    );
+    writeFileSync(
+      path.join(snapshot, "skills", "in-progress", "draft-crlf", "SKILL.md"),
+      "---\r\nname: draft-crlf\r\ndescription: Draft.\r\ndisable-model-invocation: false\r\n---\r\n\r\n# Draft\r\n",
+    );
+    const alreadyExplicit = "---\nname: already-explicit\ndescription: Explicit.\ndisable-model-invocation: true\n---\n\n# Explicit\n";
+    writeFileSync(
+      path.join(snapshot, "skills", "in-progress", "already-explicit", "SKILL.md"),
+      alreadyExplicit,
+    );
+
+    const result = spawnSync(process.execPath, [composer, "--repo-root", repo, "--snapshot-root", snapshot, "--sha", "d".repeat(40)], { encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(
+      readFileSync(path.join(repo, "skills", "software", "tdd", "SKILL.md"), "utf8"),
+      "---\nname: tdd\ndescription: Test.\n---\n",
+    );
+    assert.equal(
+      readFileSync(path.join(repo, "skills", "in-progress", "perfect-docs", "SKILL.md"), "utf8"),
+      "---\nname: perfect-docs\ndescription: Docs.\ndisable-model-invocation: true\n---\n\n# Perfect Docs\n",
+    );
+    assert.equal(
+      readFileSync(path.join(repo, "skills", "in-progress", "draft-crlf", "SKILL.md"), "utf8"),
+      "---\r\nname: draft-crlf\r\ndescription: Draft.\r\ndisable-model-invocation: true\r\n---\r\n\r\n# Draft\r\n",
+    );
+    assert.equal(
+      readFileSync(path.join(repo, "skills", "in-progress", "already-explicit", "SKILL.md"), "utf8"),
+      alreadyExplicit,
+    );
+    const lock = JSON.parse(readFileSync(path.join(repo, ".github", "upstream-sync", "upstream-lock.json"), "utf8"));
+    assert.deepEqual(lock.files, [
+      "LICENSES/mattpocock-skills.LICENSE",
+      "skills/in-progress/already-explicit/SKILL.md",
+      "skills/in-progress/draft-crlf/SKILL.md",
+      "skills/in-progress/perfect-docs/SKILL.md",
+      "skills/software/tdd/SKILL.md",
+    ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("malformed in-progress SKILL.md without frontmatter is rejected before modifying repo files", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "antigravity-malformed-in-progress-"));
+  try {
+    const repo = path.join(root, "repo");
+    const snapshot = path.join(root, "snapshot");
+    mkdirSync(path.join(repo, ".github", "upstream-sync"), { recursive: true });
+    mkdirSync(path.join(repo, "skills", "software", "removed"), { recursive: true });
+    writeFileSync(path.join(repo, "KEEP.md"), "keep me\n");
+    writeFileSync(path.join(repo, "skills", "software", "removed", "SKILL.md"), "---\nname: removed\ndescription: Stale.\n---\n");
+    git(repo, "init");
+    git(repo, "config", "user.name", "Test");
+    git(repo, "config", "user.email", "test@example.com");
+    git(repo, "add", ".");
+    git(repo, "commit", "-m", "before");
+
+    mkdirSync(path.join(snapshot, "skills", "engineering", "tdd"), { recursive: true });
+    mkdirSync(path.join(snapshot, "skills", "in-progress", "broken"), { recursive: true });
+    writeFileSync(path.join(snapshot, "LICENSE"), "MIT\n");
+    writeFileSync(path.join(snapshot, "skills", "engineering", "tdd", "SKILL.md"), "---\nname: tdd\ndescription: Test.\n---\n");
+    writeFileSync(path.join(snapshot, "skills", "in-progress", "broken", "SKILL.md"), "# No frontmatter\n");
+
+    const result = spawnSync(process.execPath, [composer, "--repo-root", repo, "--snapshot-root", snapshot, "--sha", "e".repeat(40)], { encoding: "utf8" });
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /Invalid skills\/in-progress\/broken\/SKILL\.md: YAML frontmatter is required/);
+    assert.equal(existsSync(path.join(repo, "skills", "software", "removed", "SKILL.md")), true);
+    assert.equal(existsSync(path.join(repo, "skills", "software", "tdd", "SKILL.md")), false);
+    assert.equal(readFileSync(path.join(repo, "KEEP.md"), "utf8"), "keep me\n");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

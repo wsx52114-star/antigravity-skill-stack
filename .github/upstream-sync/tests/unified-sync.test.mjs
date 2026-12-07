@@ -270,3 +270,36 @@ test("shared apply rejects a malformed root table before the real adapter replac
     assert.equal(existsSync(path.join(item.repo, "skills/software/added/SKILL.md")), false);
   } finally { rmSync(item.root, { recursive: true, force: true }); }
 });
+
+test("primary real adapter marks newly added implicit in-progress skills as explicit in README", () => {
+  const item = fixture("upstream");
+  try {
+    const readmeWithInProgress = softwareIndex.replace(
+      "## Maintenance",
+      "### 上游開發中（In Progress）\n\n| 關鍵字 | 觸發方式 | 用途 |\n| --- | --- | --- |\n\n## Maintenance",
+    );
+    write(item.repo, "README.md", readmeWithInProgress);
+    write(item.repo, "LICENSE", "project MIT\n");
+    write(item.repo, "LICENSES/mattpocock-skills.LICENSE", "MIT\n");
+    commit(item.repo);
+
+    write(item.snapshot, "LICENSE", "MIT\n");
+    write(item.snapshot, "skills/engineering/prototype/SKILL.md", "---\nname: prototype\ndescription: Software prototype.\n---\n");
+    write(item.snapshot, "skills/in-progress/perfect-docs/SKILL.md", "---\nname: perfect-docs\ndescription: Target state for docs.\n---\n");
+
+    applySnapshot(item.repo, item.source, item.snapshot, item.sha);
+    assert.match(
+      readFileSync(path.join(item.repo, "skills/in-progress/perfect-docs/SKILL.md"), "utf8"),
+      /^---\nname: perfect-docs\ndescription: Target state for docs\.\ndisable-model-invocation: true\n---/,
+    );
+    assert.match(
+      readFileSync(path.join(item.repo, "README.md"), "utf8"),
+      /\| \[`perfect-docs`\]\(skills\/in-progress\/perfect-docs\/SKILL\.md\) \| 需明確指定 \| Target state for docs\. \|/,
+    );
+
+    const result = commitSnapshot(item.repo, item.source);
+    assert.equal(result.blocked, "false");
+    assert.equal(result.structural, "true");
+    assert.equal(git(item.repo, "status", "--porcelain"), "");
+  } finally { rmSync(item.root, { recursive: true, force: true }); }
+});

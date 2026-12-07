@@ -14,7 +14,7 @@ import process from "node:process";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { isExcludedUpstreamPath, loadPolicy, mapUpstreamPath, matchesAny } from "./lib/policy.mjs";
-import { isAntigravitySkillFile, listRegularFiles, parseSnapshotArgs } from "./lib/snapshot.mjs";
+import { isAntigravitySkillFile, listRegularFiles, parseSnapshotArgs, requireExplicitInvocation } from "./lib/snapshot.mjs";
 
 function withoutExcludedSkillReferences(content, excludedSegments) {
   const newline = content.includes("\r\n") ? "\r\n" : "\n";
@@ -79,6 +79,21 @@ function main() {
     .split("\0")
     .filter(Boolean);
 
+  const transformedFiles = new Map();
+  for (const entry of installable) {
+    const source = path.join(options.snapshotRoot, entry.source);
+    const segments = entry.destination.split("/");
+    const isCategoryReadme = segments.length === 3 && segments[0] === "skills" && segments[2] === "README.md";
+    const isInProgressSkill = entry.destination.startsWith("skills/in-progress/") && entry.destination.endsWith("/SKILL.md");
+    if (isCategoryReadme) {
+      const content = readFileSync(source, "utf8");
+      transformedFiles.set(entry.destination, withoutExcludedSkillReferences(content, excludedReferenceSegments));
+    } else if (isInProgressSkill) {
+      const content = readFileSync(source, "utf8");
+      transformedFiles.set(entry.destination, requireExplicitInvocation(content, entry.destination));
+    }
+  }
+
   for (const relativePath of tracked) {
     if (isManagedLocal(relativePath) && !isProjectOwned(relativePath) && !installableSet.has(relativePath)) {
       rmSync(path.join(options.repoRoot, relativePath), { recursive: true, force: true });
@@ -88,12 +103,10 @@ function main() {
     const source = path.join(options.snapshotRoot, entry.source);
     const destination = path.join(options.repoRoot, entry.destination);
     mkdirSync(path.dirname(destination), { recursive: true });
-    copyFileSync(source, destination);
-    const segments = entry.destination.split("/");
-    const isCategoryReadme = segments.length === 3 && segments[0] === "skills" && segments[2] === "README.md";
-    if (isCategoryReadme) {
-      const content = readFileSync(destination, "utf8");
-      writeFileSync(destination, withoutExcludedSkillReferences(content, excludedReferenceSegments));
+    if (transformedFiles.has(entry.destination)) {
+      writeFileSync(destination, transformedFiles.get(entry.destination));
+    } else {
+      copyFileSync(source, destination);
     }
     if (process.platform !== "win32") chmodSync(destination, statSync(source).mode);
   }
