@@ -15,6 +15,7 @@ Each skill includes its upstream MIT license and supporting references.
 - [choreograph](./choreograph/SKILL.md): Coordinate several elements that animate together — decide what moves, in what order, how much they overlap, and what stays still — so a group reads as one intentional motion instead of a pile of separate animations.
 - [emil-design-eng](./emil-design-eng/SKILL.md): Apply Emil Kowalski's UI polish and design engineering guidance.
 - [find-animation-opportunities](./find-animation-opportunities/SKILL.md): Propose useful motion opportunities without editing source code.
+- [fix-layout-shift](./fix-layout-shift/SKILL.md): Find and fix every layout shift in an app — content that jumps when fonts, images, or data arrive, buttons that move right before you click them, text that changes width when a number updates, and shifts that happen after interaction, not just on load.
 - [gestures](./gestures/SKILL.md): Build drag, swipe, and sheet interactions that track the finger 1:1 and stay interruptible.
 - [improve-animations](./improve-animations/SKILL.md): Audit motion and prepare prioritized implementation plans.
 - [mobile-native](./mobile-native/SKILL.md): Make mobile web interactions feel native.
