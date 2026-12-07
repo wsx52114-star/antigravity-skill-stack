@@ -1,7 +1,7 @@
 {
   "repository": "https://github.com/emilkowalski/skills",
-  "commit": "64eb3deb9a5fbfa041faf783e0bc3fd635872e9c",
-  "syncedAt": "2026-11-16T05:48:18.339Z",
+  "commit": "f2a50de0df80919bea4a498af1c7d2b38bce5ebf",
+  "syncedAt": "2026-12-07T07:22:42.197Z",
   "files": [
     "LICENSE",
     "skills/animate-expo/RECIPES.md",
@@ -20,6 +20,10 @@
     "skills/choreograph/SKILL.md",
     "skills/emil-design-eng/SKILL.md",
     "skills/find-animation-opportunities/SKILL.md",
+    "skills/fix-layout-shift/CATALOG.md",
+    "skills/fix-layout-shift/SKILL.md",
+    "skills/fix-layout-shift/Untitled",
+    "skills/fix-layout-shift/scripts/shifts.cjs",
     "skills/gestures/SKILL.md",
     "skills/improve-animations/AUDIT.md",
     "skills/improve-animations/PLAN-TEMPLATE.md",
