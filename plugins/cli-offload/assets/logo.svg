@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 64 64">
+  <title>CLI Offload</title>
+  <defs>
+    <linearGradient id="bg-cli-offload" x1="10" y1="8" x2="54" y2="56" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF9362"/>
+      <stop offset="52%" stop-color="#D97757"/>
+      <stop offset="100%" stop-color="#B55032"/>
+    </linearGradient>
+    <radialGradient id="gl-cli-offload" cx="18" cy="14" r="34" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFC7AD" stop-opacity="0.55"/>
+      <stop offset="55%" stop-color="#FF9362" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#D97757" stop-opacity="0"/>
+    </radialGradient>
+    <mask id="m-cli-offload" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+      <rect x="8" y="8" width="48" height="48" rx="13" fill="#fff" fill-opacity="0.82"/>
+      <path d="M8 21 C8 13.8 13.8 8 21 8 H43 C50.2 8 56 13.8 56 21 V32 C41 28 23 36 8 32 Z" fill="#fff"/>
+      <circle cx="21" cy="32" r="5" fill="#000"/>
+      <circle cx="43" cy="21" r="4.2" fill="#000"/>
+      <circle cx="43" cy="43" r="4.2" fill="#000"/>
+      <path d="M25.5 29.5 L39 22.5 M25.5 34.5 L39 41.5" stroke="#000" stroke-width="3.2" stroke-linecap="round"/>
+    </mask>
+  </defs>
+  <g mask="url(#m-cli-offload)">
+    <rect width="64" height="64" fill="url(#bg-cli-offload)"/>
+    <rect width="64" height="64" fill="url(#gl-cli-offload)"/>
+  </g>
+</svg>

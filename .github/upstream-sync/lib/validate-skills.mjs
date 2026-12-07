@@ -172,7 +172,7 @@ export function validateSkillsAndLayout(repoRoot, policy, sources, repositoryFil
     errors.push(`Invalid i-have-adhd invocation policy: ${error.message}`);
   }
 
-  for (const category of ["productivity", "software", "ui-design", "hardware", "language", "security"]) {
+  for (const category of ["productivity", "software", "ui-design", "hardware", "language", "security", "cli-offload"]) {
     const categoryReadme = path.join(repoRoot, "skills", category, "README.md");
     if (!existsSync(categoryReadme)) continue;
     const content = readFileSync(categoryReadme, "utf8");

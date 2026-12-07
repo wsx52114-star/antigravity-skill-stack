@@ -60,6 +60,7 @@ export const categoryDisplayNames = {
   productivity: "通用協作與生產力（Productivity）",
   language: "台灣用語規範（Language）",
   security: "資安稽核（Security）",
+  "cli-offload": "外部 CLI 分工（CLI Offload）",
   "in-progress": "上游開發中（In Progress）",
   misc: "雜項工具（Misc）",
 };
