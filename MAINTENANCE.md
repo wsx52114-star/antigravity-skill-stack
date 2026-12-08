@@ -65,7 +65,7 @@
 
 [`Sync All Skills`](.github/workflows/sync-skills.yml)（集中於 [`.github/skill-sync/sources.json`](.github/skill-sync/sources.json)）於每週一台灣時間 08:00 排程執行：
 
-1. 以 matrix 呼叫共用的 [`sync-source.yml`](.github/workflows/sync-source.yml)，來源間互不影響（`fail-fast: false`），同一來源設有 concurrency 排隊。
+1. 直接在 `sync-skills.yml` 的 `sync` matrix job 中平行執行各來源，來源間互不影響（`fail-fast: false`），同一來源設有 concurrency 排隊。
 2. 比對來源最新 commit 與該來源 lock；無更新時直接跳過後續步驟（也不會取用 `SYNC_PR_TOKEN`）。
 3. 有更新時檢查快照、執行 adapter、透過 [索引工具](.github/skill-sync/indexes.mjs) 同步 `README.md`、`skills/productivity/README.md`、`skills/software/README.md` 與 `skills/ui-design/README.md`（主上游另外比對確保未夾帶其他修改）並通過全部測試，最後建立或沿用 review-only PR；若主上游與 `projectOwned` 碰撞（`blocked == 'true'`），workflow 會輸出摘要並以失敗結束。
 4. 四個 JavaScript snapshot adapters 與 Python `taiwan-terminology` adapter 在寫入前皆會驗證完整 commit SHA 並拒絕 symlink 與不支援的檔案型別；`.gitattributes` 與快照產生器固定 Bash／Python／同步指令碼及詞庫快照使用 LF。

@@ -116,7 +116,6 @@ export function validateSkillsAndLayout(repoRoot, policy, sources, repositoryFil
     ".github/skill-sync/sync.mjs",
     ".github/skill-sync/indexes.mjs",
     ".github/workflows/sync-skills.yml",
-    ".github/workflows/sync-source.yml",
     ".github/upstream-sync/lib/policy.mjs",
     ".github/upstream-sync/ownership.json",
     ".github/emil-skills-sync/lib.mjs",

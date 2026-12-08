@@ -5,9 +5,10 @@ point. It runs every Monday at 00:00 UTC (08:00 Asia/Taipei) and checks every
 source registered in [`sources.json`](sources.json). Manual runs can select one
 source or all sources at any time.
 
-Each selected source calls [`sync-source.yml`](../workflows/sync-source.yml)
-through a matrix. Jobs run independently with `fail-fast: false`. Per-source
-concurrency queues scheduled and manual requests for the same source.
+Each selected source runs as one entry of the `sync` matrix job inside
+[`sync-skills.yml`](../workflows/sync-skills.yml). Jobs run independently with
+`fail-fast: false`. Per-source concurrency queues scheduled and manual requests
+for the same source.
 
 `Sync All Skills` is also the only manual synchronization entry point. In
 Actions, select **Run workflow** and choose `all` or one source. The old

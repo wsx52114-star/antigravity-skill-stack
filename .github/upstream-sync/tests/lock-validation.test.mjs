@@ -130,7 +130,6 @@ function fixture(lock) {
     ".github/skill-sync/sync.mjs",
     ".github/skill-sync/indexes.mjs",
     ".github/workflows/sync-skills.yml",
-    ".github/workflows/sync-source.yml",
     ".github/upstream-sync/apply-upstream-snapshot.mjs",
     ".github/upstream-sync/lib/policy.mjs",
     ".github/security-audit-sync/apply-upstream-snapshot.mjs",
