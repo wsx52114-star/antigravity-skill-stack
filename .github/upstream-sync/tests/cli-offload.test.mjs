@@ -1580,3 +1580,105 @@ print(json.dumps({
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("--scan-size reports git worktree readiness and --mode worktree fails fast without HEAD", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "cli-offload-wt-preflight-"));
+  try {
+    const claudeBin = makeFakeClaude(path.join(root, "cbin"));
+    const codexBin = makeFakeCodex(path.join(root, "xbin"));
+    const claudeTrace = path.join(root, "claude-trace.json");
+    const codexTrace = path.join(root, "codex-trace.json");
+
+    // 1) Non-git directory
+    const nonGit = path.join(root, "non-git");
+    mkdirSync(nonGit, { recursive: true });
+    writeFileSync(path.join(nonGit, "app.py"), "print('hi')\n", "utf8");
+    const nonGitScan = runWorker(["--scan-size", "--cwd", nonGit]);
+    assert.equal(nonGitScan.status, 0, nonGitScan.stderr);
+    const nonGitJson = JSON.parse(nonGitScan.stdout);
+    assert.equal(nonGitJson.isGitRepo, false);
+    assert.equal(nonGitJson.hasHeadCommit, false);
+    assert.equal(nonGitJson.dirtyWorkingTree, false);
+    assert.equal(nonGitJson.worktreeReady, false);
+    assert.equal(nonGitJson.recommendedWriteMode, "edit");
+
+    const nonGitWtText = runWorker(
+      ["--backend", "claude", "--claude-bin", claudeBin, "--mode", "worktree", "--worktree-name", "wt-1", "--cwd", nonGit, "--prompt", "build"],
+      { env: { FAKE_CLAUDE_TRACE: claudeTrace } },
+    );
+    assert.equal(nonGitWtText.status, 2);
+    assert.match(nonGitWtText.stderr, /not inside a git repository/i);
+    assert.match(nonGitWtText.stderr, /--mode edit/);
+    assert.equal(readdirSync(root).includes("claude-trace.json"), false);
+
+    const nonGitWtJson = runWorker(
+      ["--backend", "codex", "--codex-bin", codexBin, "--mode", "worktree", "--worktree-name", "wt-1", "--cwd", nonGit, "--format", "json", "--prompt", "build"],
+      { env: { FAKE_CODEX_TRACE: codexTrace } },
+    );
+    assert.equal(nonGitWtJson.status, 2);
+    const nonGitWtErr = JSON.parse(nonGitWtJson.stdout);
+    assert.equal(nonGitWtErr.ok, false);
+    assert.match(nonGitWtErr.error, /--mode edit/);
+    assert.equal(readdirSync(root).includes("codex-trace.json"), false);
+
+    // 2) 0-commit git init repository with untracked scaffold
+    const zeroCommit = path.join(root, "zero-commit");
+    mkdirSync(zeroCommit, { recursive: true });
+    const gitZero = (...args) => spawnSync("git", ["-C", zeroCommit, ...args], { encoding: "utf8" });
+    assert.equal(gitZero("init", "--quiet").status, 0);
+    writeFileSync(path.join(zeroCommit, "README.md"), "# scaffold\n", "utf8");
+
+    const zeroScan = runWorker(["--scan-size", "--cwd", zeroCommit]);
+    assert.equal(zeroScan.status, 0, zeroScan.stderr);
+    const zeroJson = JSON.parse(zeroScan.stdout);
+    assert.equal(zeroJson.isGitRepo, true);
+    assert.equal(zeroJson.hasHeadCommit, false);
+    assert.equal(zeroJson.dirtyWorkingTree, true);
+    assert.equal(zeroJson.worktreeReady, false);
+    assert.equal(zeroJson.recommendedWriteMode, "edit");
+
+    const zeroClaudeWt = runWorker(
+      ["--backend", "claude", "--claude-bin", claudeBin, "--mode", "worktree", "--worktree-name", "wt-zero", "--cwd", zeroCommit, "--prompt", "build"],
+      { env: { FAKE_CLAUDE_TRACE: claudeTrace } },
+    );
+    assert.equal(zeroClaudeWt.status, 2);
+    assert.match(zeroClaudeWt.stderr, /HEAD is missing/);
+    assert.match(zeroClaudeWt.stderr, /--mode edit/);
+    assert.equal(readdirSync(root).includes("claude-trace.json"), false);
+
+    const zeroCodexWt = runWorker(
+      ["--backend", "codex", "--codex-bin", codexBin, "--mode", "worktree", "--worktree-name", "wt-zero", "--cwd", zeroCommit, "--prompt", "build"],
+      { env: { FAKE_CODEX_TRACE: codexTrace } },
+    );
+    assert.equal(zeroCodexWt.status, 2);
+    assert.match(zeroCodexWt.stderr, /HEAD is missing/);
+    assert.equal(readdirSync(root).includes("codex-trace.json"), false);
+
+    // 3) Clean committed git repo vs dirty committed git repo
+    assert.equal(gitZero("config", "user.email", "test@example.com").status, 0);
+    assert.equal(gitZero("config", "user.name", "Test").status, 0);
+    assert.equal(gitZero("add", ".").status, 0);
+    assert.equal(gitZero("commit", "-m", "init", "--quiet").status, 0);
+
+    const cleanScan = runWorker(["--scan-size", "--cwd", zeroCommit]);
+    assert.equal(cleanScan.status, 0, cleanScan.stderr);
+    const cleanJson = JSON.parse(cleanScan.stdout);
+    assert.equal(cleanJson.isGitRepo, true);
+    assert.equal(cleanJson.hasHeadCommit, true);
+    assert.equal(cleanJson.dirtyWorkingTree, false);
+    assert.equal(cleanJson.worktreeReady, true);
+    assert.equal(cleanJson.recommendedWriteMode, "worktree");
+
+    writeFileSync(path.join(zeroCommit, "draft.py"), "x = 1\n", "utf8");
+    const dirtyScan = runWorker(["--scan-size", "--cwd", zeroCommit]);
+    assert.equal(dirtyScan.status, 0, dirtyScan.stderr);
+    const dirtyJson = JSON.parse(dirtyScan.stdout);
+    assert.equal(dirtyJson.isGitRepo, true);
+    assert.equal(dirtyJson.hasHeadCommit, true);
+    assert.equal(dirtyJson.dirtyWorkingTree, true);
+    assert.equal(dirtyJson.worktreeReady, true);
+    assert.equal(dirtyJson.recommendedWriteMode, "edit");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

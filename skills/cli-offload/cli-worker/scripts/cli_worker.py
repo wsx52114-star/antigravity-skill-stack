@@ -856,6 +856,75 @@ def _is_dir_link_or_junction(path: Path) -> bool:
     return False
 
 
+def _inspect_git_worktree_readiness(root: Path) -> dict[str, object]:
+    """Probe whether a directory is a git repo with HEAD and clean status for worktree mode."""
+    target = str(root.resolve())
+    try:
+        top_proc = _run_capture(
+            ["git", "rev-parse", "--show-toplevel"],
+            timeout=10,
+            cwd=target,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        top_proc = None
+
+    if top_proc is None or top_proc.returncode != 0:
+        return {
+            "isGitRepo": False,
+            "hasHeadCommit": False,
+            "dirtyWorkingTree": False,
+            "worktreeReady": False,
+            "recommendedWriteMode": "edit",
+            "writeModeNote": "Not a git repository; use serial --mode edit for L4 writes.",
+        }
+
+    try:
+        head_proc = _run_capture(
+            ["git", "rev-parse", "--verify", "HEAD"],
+            timeout=10,
+            cwd=target,
+        )
+        has_head = head_proc.returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        has_head = False
+
+    try:
+        status_proc = _run_capture(
+            ["git", "status", "--porcelain"],
+            timeout=10,
+            cwd=target,
+        )
+        dirty = status_proc.returncode == 0 and bool((status_proc.stdout or "").strip())
+    except (OSError, subprocess.TimeoutExpired):
+        dirty = False
+
+    worktree_ready = has_head
+    if not has_head:
+        recommended_write_mode = "edit"
+        write_mode_note = (
+            "Git repository has no commits yet (HEAD missing); use serial --mode edit "
+            "or create an initial commit before --mode worktree."
+        )
+    elif dirty:
+        recommended_write_mode = "edit"
+        write_mode_note = (
+            "Git repository has uncommitted/untracked changes; use --mode worktree if "
+            "starting from HEAD, or serial --mode edit if the worker needs uncommitted scaffold files."
+        )
+    else:
+        recommended_write_mode = "worktree"
+        write_mode_note = "Clean git repository with HEAD commit; use --mode worktree for isolated L4 edits."
+
+    return {
+        "isGitRepo": True,
+        "hasHeadCommit": has_head,
+        "dirtyWorkingTree": dirty,
+        "worktreeReady": worktree_ready,
+        "recommendedWriteMode": recommended_write_mode,
+        "writeModeNote": write_mode_note,
+    }
+
+
 def scan_repo_size(
     root: Path,
     *,
@@ -942,6 +1011,7 @@ def scan_repo_size(
         "thresholdFiles": threshold_files,
         "recommended": recommended,
         "reason": reason,
+        **_inspect_git_worktree_readiness(root),
     }
 
 
@@ -3023,6 +3093,45 @@ def main(argv: list[str] | None = None) -> int:
     )
     history_enabled = not _history_disabled(args)
     history_path = _resolve_history_path(args.history_file)
+    if args.mode == "worktree":
+        try:
+            validate_worktree_name(args.worktree_name)
+        except ValueError as exc:
+            msg = f"Error: {exc}"
+            if args.format == "json":
+                print(json.dumps({"ok": False, "backend": backend, "mode": args.mode, "error": str(exc)}, ensure_ascii=False))
+            else:
+                print(msg, file=sys.stderr)
+            return 2
+        if backend == "codex" and args.resume:
+            msg = (
+                "--resume cannot be combined with --mode worktree on Codex "
+                "(Codex CLI rejects '--worktree' on 'exec resume'; "
+                "resume with --mode edit --cwd <worktree-path> instead)."
+            )
+            if args.format == "json":
+                print(json.dumps({"ok": False, "backend": backend, "mode": args.mode, "error": msg}, ensure_ascii=False))
+            else:
+                print(f"Error: {msg}", file=sys.stderr)
+            return 2
+        wt_target = Path(args.cwd or ".").expanduser().resolve()
+        git_info = _inspect_git_worktree_readiness(wt_target)
+        if not git_info["worktreeReady"]:
+            if not git_info["isGitRepo"]:
+                msg = (
+                    "--mode worktree requires a git repository with an initial commit, "
+                    "but --cwd is not inside a git repository. Use serial --mode edit instead."
+                )
+            else:
+                msg = (
+                    "--mode worktree requires at least one git commit (HEAD is missing / unborn branch). "
+                    "Create an initial commit first, or use serial --mode edit instead."
+                )
+            if args.format == "json":
+                print(json.dumps({"ok": False, "backend": backend, "mode": args.mode, "error": msg}, ensure_ascii=False))
+            else:
+                print(f"Error: {msg}", file=sys.stderr)
+            return 2
     before_wt_paths = (
         {str(item["path"]) for item in _list_git_worktrees(args.cwd)}
         if args.mode == "worktree"

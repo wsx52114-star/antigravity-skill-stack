@@ -63,7 +63,7 @@ bash ~/.agents/plugins/mount.sh
 | <img src="plugins/language/assets/logo.svg" width="20" height="20" alt="Language"> | [`language`](plugins/language/plugin.json) | 台灣用語規範（Language） | 開啟 | 繁體中文與台灣技術用語離線檢查（1） |
 | <img src="plugins/ui-design/assets/logo.svg" width="20" height="20" alt="UI Design"> | [`ui-design`](plugins/ui-design/plugin.json) | Web 與介面設計（UI Design） | 關閉 | 網頁動態、手勢、Apple 介面規範與 Swift（20） |
 | <img src="plugins/security/assets/logo.svg" width="20" height="20" alt="Security"> | [`security`](plugins/security/plugin.json) | 資安稽核（Security） | 關閉 | 程式碼與 API 漏洞檢查流程（1） |
-| <img src="plugins/cli-offload/assets/logo.svg" width="20" height="20" alt="CLI Offload"> | [`cli-offload`](plugins/cli-offload/plugin.json) | 外部 CLI 分工（CLI Offload） | 關閉 | 將子代理、大範圍掃描與大量重複作業分流至本機 Claude CLI 或 Codex CLI（2） |
+| <img src="plugins/cli-offload/assets/logo.svg" width="20" height="20" alt="CLI Offload"> | [`cli-offload`](plugins/cli-offload/plugin.json) | 外部 CLI 分工（CLI Offload） | 關閉 | 將大型多檔實作、大範圍掃描與跨模型審查分流至本機 Claude CLI 或 Codex CLI（2） |
 | <img src="plugins/in-progress/assets/logo.svg" width="20" height="20" alt="In Progress"> | [`in-progress`](plugins/in-progress/plugin.json) | 上游開發中與雜項（In Progress & Misc） | 關閉 | 上游測試中工具、寫作流程與 TypeScript 輔助（10） |
 
 ### 日常使用與更新
@@ -160,7 +160,7 @@ bash ~/.agents/plugins/mount.sh
 
 | 關鍵字 | 觸發方式 | 用途 |
 | --- | --- | --- |
-| [`cli-worker`](skills/cli-offload/cli-worker/SKILL.md) | 可自動選用 | 將次要、獨立情境子代理或高 token 消耗作業分流給本機 Claude CLI 或 Codex CLI，由 Gemini 負責統籌規劃與驗收。 |
+| [`cli-worker`](skills/cli-offload/cli-worker/SKILL.md) | 可自動選用 | 將大型實作（≥4 檔或 ≥300 行）、大專案掃描與獨立情境審查分流給本機 Claude CLI 或 Codex CLI，由 Gemini 負責規劃、介面契約與最終驗收。 |
 | [`cross-review`](skills/cli-offload/cross-review/SKILL.md) | 需明確指定 | 平行派發 Claude CLI 與 Codex CLI 進行對抗式跨模型審查，由 Gemini 切片驗證去重並彙整成本與風險。 |
 
 ### 雜項工具（Misc）
