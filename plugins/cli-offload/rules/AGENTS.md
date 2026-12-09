@@ -41,7 +41,7 @@ When the `cli-offload` plugin is enabled, actively route large implementations, 
 
 ## Skill Preservation and Native Boundaries
 
-- Preserve every active skill's workflow, stop gates, user approvals, word caps, and fail-closed contracts. Pass the calling skill's exact rubric and sparse file pointers inside the `cli-worker` brief.
+- Preserve every selected skill's workflow, stop gates, user approvals, word caps, and fail-closed contracts. Pass the calling skill's exact rubric and sparse file pointers inside the `cli-worker` brief.
 - Keep explicit `/swarm`, approved `dispatch-lanes` (`swarm` / `run_workflow`), deterministic `kicad-cli` checks (no parallel writes to a single shared KiCad board), and Antigravity-native tools (`browser`, `image-generator`, Google Workspace plugins) on their native paths.
 
 ## Safety

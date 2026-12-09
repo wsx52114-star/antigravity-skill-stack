@@ -10,10 +10,10 @@ Domain-scoped Antigravity 2.0 plugins layered over `../skills/` via each plugin'
 | [<img src="./hardware/assets/logo.svg" width="24" height="24" alt="Hardware">](./hardware/assets/logo.svg) | [`hardware`](./hardware/plugin.json) | 硬體開發（Hardware） | Enabled | `skills/hardware/*` (3) | [`rules/AGENTS.md`](./hardware/rules/AGENTS.md) |
 | [<img src="./productivity/assets/logo.svg" width="24" height="24" alt="Productivity">](./productivity/assets/logo.svg) | [`productivity`](./productivity/plugin.json) | 通用協作與生產力（Productivity） | Enabled | `skills/productivity/*` (11) | [`rules/AGENTS.md`](./productivity/rules/AGENTS.md) |
 | [<img src="./language/assets/logo.svg" width="24" height="24" alt="Language">](./language/assets/logo.svg) | [`language`](./language/plugin.json) | 台灣用語規範（Language） | Enabled | `skills/language/*` (1) | — |
-| [<img src="./ui-design/assets/logo.svg" width="24" height="24" alt="UI Design">](./ui-design/assets/logo.svg) | [`ui-design`](./ui-design/plugin.json) | Web 與介面設計（UI Design） | Disabled | `skills/ui-design/*` (20) | [`rules/AGENTS.md`](./ui-design/rules/AGENTS.md) |
+| [<img src="./ui-design/assets/logo.svg" width="24" height="24" alt="UI Design">](./ui-design/assets/logo.svg) | [`ui-design`](./ui-design/plugin.json) | Web 與介面設計（UI Design） | Disabled | `skills/ui-design/*` (21) | [`rules/AGENTS.md`](./ui-design/rules/AGENTS.md) |
 | [<img src="./security/assets/logo.svg" width="24" height="24" alt="Security">](./security/assets/logo.svg) | [`security`](./security/plugin.json) | 資安稽核（Security） | Disabled | `skills/security/*` (1) | [`rules/AGENTS.md`](./security/rules/AGENTS.md) |
 | [<img src="./cli-offload/assets/logo.svg" width="24" height="24" alt="Agent Offload">](./cli-offload/assets/logo.svg) | [`cli-offload`](./cli-offload/plugin.json) | 跨 Agent 協作（Agent Offload） | Disabled | `skills/cli-offload/*` (2) | [`rules/AGENTS.md`](./cli-offload/rules/AGENTS.md) |
-| [<img src="./in-progress/assets/logo.svg" width="24" height="24" alt="In Progress">](./in-progress/assets/logo.svg) | [`in-progress`](./in-progress/plugin.json) | 上游開發中與雜項（In Progress & Misc） | Disabled | `skills/in-progress/*` + `skills/misc/*` (10) | — |
+| [<img src="./in-progress/assets/logo.svg" width="24" height="24" alt="In Progress">](./in-progress/assets/logo.svg) | [`in-progress`](./in-progress/plugin.json) | 上游開發中與雜項（In Progress & Misc） | Disabled | `skills/in-progress/*` + `skills/misc/*` (11) | — |
 
 ## Plugin Icons
 

@@ -61,22 +61,22 @@ bash ~/.agents/plugins/mount.sh
 | <img src="plugins/hardware/assets/logo.svg" width="20" height="20" alt="Hardware"> | [`hardware`](plugins/hardware/plugin.json) | 硬體開發（Hardware） | 開啟 | KiCad 電路圖、PCB 佈線與製造檔檢查（3） |
 | <img src="plugins/productivity/assets/logo.svg" width="20" height="20" alt="Productivity"> | [`productivity`](plugins/productivity/plugin.json) | 通用協作與生產力（Productivity） | 開啟 | 計畫壓力測試、設計冷讀、分道派工閘道、文件漂移稽核、對話交接、教學與提問輔助（11） |
 | <img src="plugins/language/assets/logo.svg" width="20" height="20" alt="Language"> | [`language`](plugins/language/plugin.json) | 台灣用語規範（Language） | 開啟 | 繁體中文與台灣技術用語離線檢查（1） |
-| <img src="plugins/ui-design/assets/logo.svg" width="20" height="20" alt="UI Design"> | [`ui-design`](plugins/ui-design/plugin.json) | Web 與介面設計（UI Design） | 關閉 | 網頁動態、手勢、Apple 介面規範與 Swift（20） |
+| <img src="plugins/ui-design/assets/logo.svg" width="20" height="20" alt="UI Design"> | [`ui-design`](plugins/ui-design/plugin.json) | Web 與介面設計（UI Design） | 關閉 | 網頁動態、手勢、Apple 介面規範與 Swift（21） |
 | <img src="plugins/security/assets/logo.svg" width="20" height="20" alt="Security"> | [`security`](plugins/security/plugin.json) | 資安稽核（Security） | 關閉 | 程式碼與 API 漏洞檢查流程（1） |
 | <img src="plugins/cli-offload/assets/logo.svg" width="20" height="20" alt="Agent Offload"> | [`cli-offload`](plugins/cli-offload/plugin.json) | 跨 Agent 協作（Agent Offload） | 關閉 | 將大型多檔實作、大範圍掃描與跨模型審查分流至本機 Claude CLI 或 Codex CLI（2） |
-| <img src="plugins/in-progress/assets/logo.svg" width="20" height="20" alt="In Progress"> | [`in-progress`](plugins/in-progress/plugin.json) | 上游開發中與雜項（In Progress & Misc） | 關閉 | 上游測試中工具、寫作流程與 TypeScript 輔助（10） |
+| <img src="plugins/in-progress/assets/logo.svg" width="20" height="20" alt="In Progress"> | [`in-progress`](plugins/in-progress/plugin.json) | 上游開發中與雜項（In Progress & Misc） | 關閉 | 上游測試中工具、寫作流程與 TypeScript 輔助（11） |
 
 ### 日常使用與更新
 
 - **使用方式**：直接用自然語言告訴 Antigravity 你想做的事（例如「幫我用 TDD 寫登入功能」、「幫我對這份規格做設計冷讀審查」；若要使用資安稽核或 UI 設計，請先啟用對應的 `security` / `ui-design` 套件），或輸入 `/技能名稱` 直接呼叫。
-- **保持更新**：先以 `git status` 確認 `~/.agents` 沒有未儲存的修改（若有本地改動請先 commit 或 `git stash`），再執行 `git pull --ff-only` 取得最新技能；若遇分歧衝突，請先確認本地差異再手動整合。
+- **保持更新**：先以 `git status` 確認 `~/.agents` 沒有未儲存的修改（若有本機改動請先 commit 或 `git stash`），再執行 `git pull --ff-only` 取得最新技能；若遇分歧衝突，請先確認本機差異再手動整合。
 
 ## 資料夾說明
 
 | 資料夾 | 說明 |
 | --- | --- |
 | [`plugins/`](plugins/README.md) | 8 個可直接開關的領域套件設定（含 `plugin.json`、`assets/logo.svg` 圖示、選用專用規則，並以 `skills.json` 引用下方 `skills/`）。 |
-| [`skills/`](skills/) | 67 個技能的實際定義檔，依領域分類存放。 |
+| [`skills/`](skills/) | 69 個技能的實際定義檔，依領域分類存放。 |
 | [`rules/`](rules/) | 跨套件共用的基礎行為規範。 |
 | [`docs/`](docs/) | 各技能的補充參考文件。 |
 
@@ -125,7 +125,7 @@ bash ~/.agents/plugins/mount.sh
 | [`choreograph`](skills/ui-design/choreograph/SKILL.md) | 可自動選用 | 協調多個元件的連動進場順序與節奏，讓畫面動態更有整體感。 |
 | [`emil-design-eng`](skills/ui-design/emil-design-eng/SKILL.md) | 可自動選用 | 改善 UI 細節、元件設計、動畫決策與使用質感。 |
 | [`find-animation-opportunities`](skills/ui-design/find-animation-opportunities/SKILL.md) | 可自動選用 | 找出值得加入動畫的介面位置，提出具體建議。 |
-| [`fix-layout-shift`](skills/ui-design/fix-layout-shift/SKILL.md) | 可自動選用 | Find and fix every layout shift in an app — content that jumps when fonts, images, or data arrive, buttons that move right before you click them, text that changes width when a number updates, and shifts that happen after interaction, not just on load. |
+| [`fix-layout-shift`](skills/ui-design/fix-layout-shift/SKILL.md) | 可自動選用 | 找出並修正應用程式中的各種版面配置位移（CLS），涵蓋載入、字型、圖片與互動後跳動並附修正前後比較。 |
 | [`gestures`](skills/ui-design/gestures/SKILL.md) | 可自動選用 | 實作貼合手指操作且可隨時中斷的拖曳、滑動與抽屜手勢互動。 |
 | [`improve-animations`](skills/ui-design/improve-animations/SKILL.md) | 可自動選用 | 稽核整體動態設計，產生依優先順序排列的實作計畫。 |
 | [`learn-taste`](skills/ui-design/learn-taste/SKILL.md) | 需明確指定 | 將對話中的介面設計修正整理成 DESIGN.md 或 lint 規則與原因。 |
@@ -197,7 +197,7 @@ bash ~/.agents/plugins/mount.sh
 | --- | --- | --- |
 | [`chief-of-staff`](skills/in-progress/chief-of-staff/SKILL.md) | 需明確指定 | 協調子 agents 與排程，在單一 session 中推進長期目標。 |
 | [`loop-me`](skills/in-progress/loop-me/SKILL.md) | 需明確指定 | 針對想建立的 workflows 進行規格訪談。 |
-| [`perfect-docs`](skills/in-progress/perfect-docs/SKILL.md) | 需明確指定 | The target state for a library's documentation site: quick starts, Learn, Guides and Reference, one home per fact, concepts taught in learning-graph order, every code example checked against the source, every export covered, rigorous cross-links, redirects for every moved URL. |
+| [`perfect-docs`](skills/in-progress/perfect-docs/SKILL.md) | 需明確指定 | 規劃函式庫文件站的理想架構與品質標準，涵蓋快速上手、指南、參考、程式碼範例核對與連結檢查。 |
 | [`setup-ts-deep-modules`](skills/in-progress/setup-ts-deep-modules/SKILL.md) | 需明確指定 | 為 TypeScript repository 設定 dependency-cruiser 與 deep module 邊界。 |
 | [`software-factory`](skills/in-progress/software-factory/SKILL.md) | 需明確指定 | 規劃自動化軟體工廠流程與串接任務的共用規格語言。 |
 | [`writing-beats`](skills/in-progress/writing-beats/SKILL.md) | 需明確指定 | 將原始素材組合成有先後脈絡的文章 beats。 |

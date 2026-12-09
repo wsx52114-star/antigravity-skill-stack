@@ -17,6 +17,6 @@ General workflow tools, combining skills synchronized from `mattpocock/skills`, 
 - [i-have-adhd](./i-have-adhd/SKILL.md): Shape output for a reader with ADHD: lead with the next action, number multi-step work, restate state across turns, suppress tangents, give specific time estimates, make wins visible.
 - [teach](./teach/SKILL.md): Teach the user a new skill or concept, within this workspace.
 - [to-questionnaire](./to-questionnaire/SKILL.md): Turn a decision you can't fully answer into a questionnaire for someone else to fill in.
-- [wait-what](./wait-what/SKILL.md): Stop.
+- [wait-what](./wait-what/SKILL.md): Pause and re-explain the previous response more simply with missing context.
 
 This index is maintained by [the shared skill index helper](../../.github/skill-sync/indexes.mjs).

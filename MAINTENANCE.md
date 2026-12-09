@@ -35,7 +35,7 @@
 | `.agents/`、`.changeset/`、`.claude-plugin/`、`.out-of-scope/`、`scripts/`、`package*.json`、`CLAUDE.md`、`CHANGELOG.md` | 排除 | 避免 nested `.agents`、其他工具封裝檔或上游維護工具混入。 |
 | `.github/workflows/`、`.gitignore`、`CONTEXT.md`、`README.md` | 自行維護 | 必須符合本儲存庫架構與索引格式。 |
 
-`in-progress` 與 `misc` 的分類 `README.md` 會移除被排除項目的索引列與其他工具的呼叫說明，且匯入的 `skills/in-progress/*/SKILL.md` 會由 adapter 自動確保加上 `disable-model-invocation: true`；`skills/productivity/README.md` 與 `skills/software/README.md` 由共用索引工具維護；`docs/**` 除排除清單與 `docs/security/**` 外維持上游原文。
+`in-progress` 與 `misc` 的分類 `README.md` 會移除被排除項目的索引列並簡化 Claude Code／Codex 觸發標記（上游原有其他工具安裝說明保留原貌），且匯入的 `skills/in-progress/*/SKILL.md` 會由 adapter 自動確保加上 `disable-model-invocation: true`；`skills/productivity/README.md` 與 `skills/software/README.md` 由共用索引工具維護；`docs/**` 除排除清單與 `docs/security/**` 外維持上游原文。
 
 #### 2. 獨立上游來源
 
@@ -92,7 +92,7 @@
 2. 點選 **Run workflow**，在 `source` 下拉選單選擇 `all` 或單一來源（`upstream`、`security-audit`、`i-have-adhd`、`taiwan-terminology`、`emil-skills`）。
 3. 等待執行完成後，到 **Pull requests** 審查同步 PR 的差異與分類結果，確認無誤後人工合併。
 
-> 若上游新增未映射的技能而使 `validate.mjs` 在 PR 建立前失敗，請依工作流程錯誤訊息在本機手動拉取或補上對應 `plugins/<name>/skills.json` 映射／排除規則並送出審查，再重跑同步。
+> 若上游新增未對應的技能而使 `validate.mjs` 在 PR 建立前失敗，請依工作流程錯誤訊息在本機手動拉取或補上相應 `plugins/<name>/skills.json` 的對應／排除規則並送出審查，再重跑同步。
 
 ### 3. 驗證
 

@@ -42,6 +42,7 @@ python <cli-offload-dir>/cli-worker/scripts/cli_worker.py \
   --allow-git-read \
   --profile deep \
   --max-turns 25 \
+  --timeout 600 \
   --cwd "<repo-root>" \
   --prompt-file "<scratch-dir>/cross-review-brief.md"
 ```
@@ -52,11 +53,12 @@ python <cli-offload-dir>/cli-worker/scripts/cli_worker.py \
   --mode readonly \
   --profile deep \
   --max-turns 25 \
+  --timeout 600 \
   --cwd "<repo-root>" \
   --prompt-file "<scratch-dir>/cross-review-brief.md"
 ```
 
-Set `NotificationTimeoutSeconds` to **at least `330`** on both background calls and wait for completion notifications rather than polling early.
+Set `NotificationTimeoutSeconds` to **at least `630`** on both background calls (`claude-fable-5.2` at `high` effort regularly runs 320–350s and can hit the default 300s timeout without `--timeout 600`) and wait for completion notifications rather than polling early.
 
 ## 4. Slice Verification & Deduplication (Gemini)
 

@@ -14,7 +14,7 @@ Use installed skills as behavioral workflows. Skill frontmatter is the live inde
 - When multiple skills apply, choose the smallest set covering the request, state the execution order, and avoid duplicate work.
 - Preserve the chosen skill's questions, stop gates, approvals, deliverables, and validation requirements. User instructions override conflicting skill prose within system and safety constraints; never broaden authorization beyond what the user granted.
 - If a named skill is unavailable or unreadable, state so briefly and continue with the safest fallback without guessing its instructions.
-- When mounted via `~/.gemini/config/plugins.json`, Antigravity 2.0 loads `plugins/*/rules/AGENTS.md` (plain Markdown, no YAML frontmatter) only while that plugin is enabled (`ui-design`, `security`, and `in-progress` ship disabled); this file serves as the repository-wide baseline reference.
+- When mounted via `~/.gemini/config/plugins.json`, Antigravity 2.0 loads `plugins/*/rules/AGENTS.md` (plain Markdown, no YAML frontmatter) only while that plugin is enabled (`ui-design`, `security`, `cli-offload`, and `in-progress` ship disabled); this file serves as the repository-wide baseline reference.
 
 ## Project Knowledge
 
