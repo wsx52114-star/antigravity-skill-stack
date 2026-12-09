@@ -1,6 +1,6 @@
 {
   "name": "cli-offload",
-  "displayName": "跨 Agent 協作（Agent Offload）",
+  "displayName": "第三方模型協作（CLI Offload）",
   "version": "1.0.0",
   "disabled": true,
   "description": "Route large implementations (≥4 files or ≥300 LOC), large-repo sweeps, and fresh/cross-model reviews to local Claude CLI or Codex CLI while keeping planning, contracts, and final verification on Gemini.",

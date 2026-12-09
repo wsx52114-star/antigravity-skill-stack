@@ -63,7 +63,7 @@ bash ~/.agents/plugins/mount.sh
 | <img src="plugins/language/assets/logo.svg" width="20" height="20" alt="Language"> | [`language`](plugins/language/plugin.json) | 台灣用語規範（Language） | 開啟 | 繁體中文與台灣技術用語離線檢查（1） |
 | <img src="plugins/ui-design/assets/logo.svg" width="20" height="20" alt="UI Design"> | [`ui-design`](plugins/ui-design/plugin.json) | Web 與介面設計（UI Design） | 關閉 | 網頁動態、手勢、Apple 介面規範與 Swift（21） |
 | <img src="plugins/security/assets/logo.svg" width="20" height="20" alt="Security"> | [`security`](plugins/security/plugin.json) | 資安稽核（Security） | 關閉 | 程式碼與 API 漏洞檢查流程（1） |
-| <img src="plugins/cli-offload/assets/logo.svg" width="20" height="20" alt="Agent Offload"> | [`cli-offload`](plugins/cli-offload/plugin.json) | 跨 Agent 協作（Agent Offload） | 關閉 | 將大型多檔實作、大範圍掃描與跨模型審查分流至本機 Claude CLI 或 Codex CLI（2） |
+| <img src="plugins/cli-offload/assets/logo.svg" width="20" height="20" alt="CLI Offload"> | [`cli-offload`](plugins/cli-offload/plugin.json) | 第三方模型協作（CLI Offload） | 關閉 | 將大型多檔實作、大範圍掃描與跨模型審查分流至本機 Claude CLI 或 Codex CLI（2） |
 | <img src="plugins/in-progress/assets/logo.svg" width="20" height="20" alt="In Progress"> | [`in-progress`](plugins/in-progress/plugin.json) | 上游開發中與雜項（In Progress & Misc） | 關閉 | 上游測試中工具、寫作流程與 TypeScript 輔助（11） |
 
 ### 日常使用與更新
@@ -156,7 +156,7 @@ bash ~/.agents/plugins/mount.sh
 | --- | --- | --- |
 | [`taiwan-term`](skills/language/taiwan-term/SKILL.md) | 可自動選用 | 依固定 Taiwan.md 詞庫快照檢查並修正台灣用語，保留領域術語與受保護文字。 |
 
-### 跨 Agent 協作（Agent Offload）
+### 第三方模型協作（CLI Offload）
 
 | 關鍵字 | 觸發方式 | 用途 |
 | --- | --- | --- |
@@ -215,7 +215,7 @@ bash ~/.agents/plugins/mount.sh
 | 源自於 | [`cloudflare/security-audit-skill`](https://github.com/cloudflare/security-audit-skill)（Cloudflare, Inc.） | 資安稽核技能 | MIT（[security-audit/LICENSE](skills/security/security-audit/LICENSE)） |
 | 源自於 | [`ayghri/i-have-adhd`](https://github.com/ayghri/i-have-adhd)（Ayoub Ghriss） | ADHD 行動優先回覆技能（通用協作與生產力） | MIT（[i-have-adhd/LICENSE](skills/productivity/i-have-adhd/LICENSE)） |
 | 發展於 | [`frank890417/taiwan-md`](https://github.com/frank890417/taiwan-md)（Taiwan.md contributors） | 台灣用語規範的離線詞庫快照（衍生自 `data/terminology/*.yaml`） | 詞庫 CC BY-SA 4.0／程式 MIT（[NOTICE.md](skills/language/taiwan-term/references/taiwan-md/NOTICE.md)） |
-| 專案自有 | 本專案（`antigravity-skill-stack`） | 硬體開發、設計冷讀審查、分道派工閘道與文件漂移稽核、台灣用語掃描程式、跨 Agent 協作套件與執行程式，以及套件、規則與同步機制 | MIT（[LICENSE](LICENSE)） |
+| 專案自有 | 本專案（`antigravity-skill-stack`） | 硬體開發、設計冷讀審查、分道派工閘道與文件漂移稽核、台灣用語掃描程式、第三方模型協作套件與執行程式，以及套件、規則與同步機制 | MIT（[LICENSE](LICENSE)） |
 
 ### 致謝
 
