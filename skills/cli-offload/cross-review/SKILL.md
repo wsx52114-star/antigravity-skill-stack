@@ -19,6 +19,9 @@ python <cli-offload-dir>/cli-worker/scripts/cli_worker.py --check
 
 If either backend is unauthenticated or missing, report the exact status and stop or ask the user before proceeding single-backend.
 
+3. **First-run onboarding**: if `--check` reports `configConfigured: false`, run the one-time model-choice question from the First-Run Onboarding Gate in `plugins/cli-offload/rules/AGENTS.md` (`eco` recommended, `cli-default`, `burn`, or custom)—displaying **only** this review's `deep` tier and resolved models (omit CLI versions, login/auth metadata, and unused tiers)—and persist it with `cli_worker.py --set-config ...` (in read-only Plan Mode, pass the chosen `--preset`/`--model` inline for this review and persist later).
+4. **Deep confirmation**: if `config.confirmBeforeDeep` is `true` (default for `eco` and `cli-default`), show **only** the `deep` tier and resolved model + effort for both backends (omit CLI versions, login/auth metadata, and other tiers) and ask once before launching the dual `deep` workers: proceed, downgrade both to `--profile balanced`, or run a single backend. Skip this question when `confirmBeforeDeep` is `false` (`burn` default) or the user already asked for deep models in this turn.
+
 ## 2. Build Adversarial Sparse Brief
 
 Construct one shared brief (saved to `<scratch-dir>/cross-review-brief.md` or passed via stdin in Plan Mode) containing:
@@ -33,7 +36,7 @@ Construct one shared brief (saved to `<scratch-dir>/cross-review-brief.md` or pa
 
 ## 3. Parallel Dual-Backend Dispatch
 
-Launch **1 Claude + 1 Codex** in parallel as background `run_command` tasks using `--profile deep` (`claude-fable-5.2` @ `high` vs `gpt-6.2-astra` @ `high`; use `--allow-git-read` on Claude for git diff/log access; `cli_worker.py` enforces per-backend concurrency = 1):
+Launch **1 Claude + 1 Codex** in parallel as background `run_command` tasks using `--profile deep` (use `--allow-git-read` on Claude for git diff/log access; `cli_worker.py` enforces per-backend concurrency = 1). `deep` resolves dynamically from the user's preset and config: `eco` runs `claude-opus-5.5` @ `high` vs `gpt-6.2-astra` @ `high`; `burn` runs `claude-fable-5.2` @ `high` vs `gpt-6.2-astra` @ `high` (auto-downgrading to the latest Opus when the local Claude catalog lacks Fable); `cli-default` or per-profile overrides use the models shown in `--check` `profiles.deep`; and a `maxProfile` / `CLI_OFFLOAD_MAX_PROFILE` cap clamps the run (the footer then shows `capped_from=deep`). Report the resolved model, not the tier name:
 
 ```bash
 python <cli-offload-dir>/cli-worker/scripts/cli_worker.py \
@@ -58,7 +61,7 @@ python <cli-offload-dir>/cli-worker/scripts/cli_worker.py \
   --prompt-file "<scratch-dir>/cross-review-brief.md"
 ```
 
-Set `NotificationTimeoutSeconds` to **at least `630`** on both background calls (`claude-fable-5.2` at `high` effort regularly runs 320–350s and can hit the default 300s timeout without `--timeout 600`) and wait for completion notifications rather than polling early.
+Set `NotificationTimeoutSeconds` to **at least `630`** on both background calls (Claude `deep` at `high` effort, especially `claude-fable-5.2`, regularly runs 320–350s and can hit the default 300s timeout without `--timeout 600`) and wait for completion notifications rather than polling early.
 
 ## 4. Slice Verification & Deduplication (Gemini)
 

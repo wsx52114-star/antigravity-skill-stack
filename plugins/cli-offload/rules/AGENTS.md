@@ -28,14 +28,35 @@ When the `cli-offload` plugin is enabled, actively route large implementations, 
   1. When writes hit **L4 (`>= 4` files or `>= ~300` LOC)**, write a **compact architectural contract, invariants, milestone split, and acceptance checks** (do not spend tokens writing line-by-line code recipes for the Gemini Executor) and schedule `cli-worker` dispatches directly in the execution plan with exact `--backend`, `--profile`, `--mode` (`worktree` or serial `edit` fallback), `--timeout 600`, `--max-turns`, and post-L4 Gemini verification (ask the user before running any optional L3 audit).
   2. In Plan Mode (read-only turns), invoke `cli-worker` strictly in `readonly` or `cold` mode via UTF-8 stdin or `--prompt` (never `worktree`/`edit` and never `write_file` for `--prompt-file`).
 
+## First-Run Onboarding Gate (once per user)
+
+- When `cli_worker.py --check` reports `configConfigured: false` (no `~/.config/cli-offload/config.json`, or `config.warning` shows it is malformed), ask the user **once** via `ask_question` before the first offload: display **only** the current task's tier (`fast` / `balanced` / `deep`) and the resolved model + effort for the active backend(s) (omit CLI versions, `loggedIn`/auth/subscription details, and unused tiers or backends; mention auth status only if a required backend is unavailable), then offer 4 concise choices (annotating only the current tier's model when helpful):
+  1. **`eco` (Recommended)**: built-in quota-safe default (asks before `deep` runs).
+  2. **`cli-default`**: omit model/effort flags so `~/.claude/settings.json` and `~/.codex/config.toml` decide.
+  3. **`burn`** (Max / Team plans): flagship tiers, no `deep` confirmation.
+  4. **Custom**: per-profile models via `--set-profile <tier>:<backend>:<model>[:<effort>]`.
+- Persist the answer with `cli_worker.py --set-config --preset <choice> [--set-profile ...]` (zero quota). In read-only Plan Mode, pass the chosen flags inline (`--preset`/`--profile`/`--model`/`--effort` apply to that run only) for the immediate `readonly`/`cold` dispatch, then persist on the first writable turn or when the user runs `--set-config` explicitly.
+- After the config exists, proceed automatically on all future runs; never re-ask unless the user requests a change or `--check` reports `configConfigured: false` again.
+
+## Deep Confirmation Gate
+
+- When `config.confirmBeforeDeep` is `true` (default for `eco` and `cli-default`), pause **once** before dispatching `--profile deep` or `/cross-review`, showing **only** the `deep` tier and the resolved model(s) + effort that will run (omit CLI versions, login/auth metadata, and other tiers), and offer: proceed with those `deep` models, downgrade to `balanced`, or run a single backend instead of dual workers. When `false` (`burn` default), dispatch directly.
+- A user's explicit request for deep in the current turn (e.g. "run /cross-review with deep models") counts as confirmation.
+
 ## Backend and Model Choice Policy
 
-- **Run directly without asking (direct-offload triggers only)**: for direct-offload triggers (L4 large implementations, L2 large-repo sweeps excluding `research`, and explicit `/cross-review`), do not pause to prompt the user before invoking `cli-worker`. Keep `code-review`, `design-review`, `doc-drift`, `research`, and post-write L3 audits native-first and require explicit user request or approval before offloading. Use `claude` by default (or `CLI_OFFLOAD_BACKEND` / whichever backend the user explicitly names).
-- **Profiles & defaults** (`--profile balanced` by default; dynamically resolved with unified dotted version IDs and `0× Gemini / 1× fast / 2× balanced / 4× deep` proportionality):
-  - **`fast` (1×)**: `claude-sonnet-5.5` + `medium` / `gpt-6.2-sol` + `medium` (coarse sweeps and mechanical boilerplate).
-  - **`balanced` (default, 2×)**: `claude-opus-5.5` + `medium` / `gpt-6.2-astra` + `medium` (L4 feature/core logic, L2 deep exploration, user-requested/approved L3 reviews and post-write audits).
-  - **`deep` (4×)**: `claude-fable-5.2` + `high` / `gpt-6.2-astra` + `high` (`/cross-review`, security/concurrency hunts, complex bugs).
+- **Run directly without asking (direct-offload triggers only)**: for direct-offload triggers (L4 large implementations, L2 large-repo sweeps excluding `research`, and explicit `/cross-review`), do not pause to prompt the user before invoking `cli-worker` (apart from the one-time onboarding and Deep Confirmation gates above). Keep `code-review`, `design-review`, `doc-drift`, `research`, and post-write L3 audits native-first and require explicit user request or approval before offloading.
+- **4-layer precedence** (resolved by `cli_worker.py`): explicit CLI flag > env var > personal config > built-in `eco`.
+  - Backend: `--backend` > `CLI_OFFLOAD_BACKEND` > `defaultBackend` > `auto` (Claude first, then Codex).
+  - Profile: `--profile` > `CLI_OFFLOAD_PROFILE` (`fast`/`balanced`/`deep`/`cli-default`) > `balanced`, then clamped by `CLI_OFFLOAD_MAX_PROFILE` > `maxProfile` > `deep` (capped runs report `capped_from=<tier>`).
+  - Model/effort: `--model`/`--effort` > `profiles.<tier>.<backend>` override > preset tier. `default` omits that CLI flag.
+- **Presets** (`0× Gemini / 1× fast / 2× balanced / 4× deep` proportionality; unified dotted version IDs):
+  - **`eco` (built-in default)**: `fast`/`balanced` = `claude-sonnet-5.5` / `gpt-6.2-sol` + `medium`; `deep` = `claude-opus-5.5` / `gpt-6.2-astra` + `high`.
+  - **`cli-default`**: every tier omits `--model`/`-m` and `--effort`/`-c`, honoring each CLI's own configured default.
+  - **`burn`** (opt-in): `fast` = sonnet/sol + `medium`; `balanced` = `claude-opus-5.5` / `gpt-6.2-astra` + `medium`; `deep` = `claude-fable-5.2` / `gpt-6.2-astra` + `high`. When the local Claude catalog lacks Fable but lists Opus, `deep` auto-downgrades to the latest Opus.
+  - Tier usage: `fast` for coarse sweeps and mechanical boilerplate; `balanced` (default) for L4 feature/core logic, L2 deep exploration, and user-approved L3 reviews/audits; `deep` for `/cross-review`, security/concurrency hunts, and complex bugs.
   - Manual extreme overrides (`--effort xhigh`/`max` or Codex `ultra`) and `haiku`/`terra`/`luna` aliases are non-default to avoid `>= 3.5×` quota spikes and timeouts.
+- **Per-turn vs persistent changes**: a model or tier the user names in conversation ("use opus for this one") applies to that dispatch only via `--model`/`--profile`/`--preset`. Persist only when the user asks to change defaults: `--set-config --preset <name>`, `--max-profile <tier>`, `--set-profile ...`, `--clear-profile-overrides`, `--[no-]confirm-before-deep`; inspect with `--show-config` and revert with `--reset-config`.
 - Pass `--max-turns` (`25`–`30` for read-only sweeps; `45`–`60` for L4 implementations) as a hard turn guard.
 - Always state in your response which CLI backend, unified versioned model name (e.g., `claude-opus-5.5`, `gpt-6.2-astra`), effort level, and `[cli-worker]` cost/token summary ran.
 - **Failure / quota gate**: if a backend fails, lacks authentication, or exhausts quota, report the exact failure reason instead of silently switching providers.

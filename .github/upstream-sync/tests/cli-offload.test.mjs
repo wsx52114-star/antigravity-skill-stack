@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { spawn, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -350,16 +350,27 @@ function makeFakeClaudeConfig(dir) {
   return dir;
 }
 
+// Nonexistent config path so a host ~/.config/cli-offload/config.json never leaks into tests.
+const isolatedConfigFile = path.join(tmpdir(), "cli-offload-test-no-config", "config.json");
+
+function isolatedEnv(env) {
+  return {
+    ...process.env,
+    PYTHONIOENCODING: "utf-8",
+    CLI_OFFLOAD_NO_HISTORY: "1",
+    CLI_OFFLOAD_CONFIG_FILE: isolatedConfigFile,
+    CLI_OFFLOAD_BACKEND: "",
+    CLI_OFFLOAD_PROFILE: "",
+    CLI_OFFLOAD_MAX_PROFILE: "",
+    ...env,
+  };
+}
+
 function runWorker(args, { input, env = {} } = {}) {
   return spawnSync(python, ["-B", workerScript, ...args], {
     input,
     encoding: "utf8",
-    env: {
-      ...process.env,
-      PYTHONIOENCODING: "utf-8",
-      CLI_OFFLOAD_NO_HISTORY: "1",
-      ...env,
-    },
+    env: isolatedEnv(env),
   });
 }
 
@@ -518,12 +529,17 @@ test("--check handles auto dual-backend readiness, stderr ChatGPT auth, API key 
       sonnet: "claude-sonnet-5.5",
       haiku: "claude-haiku-5.5",
     });
+    // Built-in eco default: fast/balanced -> sonnet/sol @ medium, deep -> opus/astra @ high
+    assert.equal(cfgJson.configConfigured, false);
+    assert.equal(cfgJson.config.preset, "eco");
+    assert.equal(cfgJson.config.confirmBeforeDeep, true);
+    assert.equal(cfgJson.config.warning, null);
     assert.deepEqual(cfgJson.backends.claude.profiles, {
       fast: { model: "claude-sonnet-5.5", effort: "medium" },
-      balanced: { model: "claude-opus-5.5", effort: "medium" },
-      deep: { model: "claude-fable-5.2", effort: "high" },
+      balanced: { model: "claude-sonnet-5.5", effort: "medium" },
+      deep: { model: "claude-opus-5.5", effort: "high" },
     });
-    assert.equal(cfgJson.backends.claude.workerDefaultModel, "claude-opus-5.5");
+    assert.equal(cfgJson.backends.claude.workerDefaultModel, "claude-sonnet-5.5");
     assert.equal(cfgJson.backends.claude.workerDefaultEffort, "medium");
     assert.equal(cfgJson.backends.codex.configuredModel, "gpt-6.2-astra");
     assert.equal(cfgJson.backends.codex.configuredEffort, "high");
@@ -537,10 +553,10 @@ test("--check handles auto dual-backend readiness, stderr ChatGPT auth, API key 
     });
     assert.deepEqual(cfgJson.backends.codex.profiles, {
       fast: { model: "gpt-6.10-sol", effort: "medium" },
-      balanced: { model: "gpt-6.2-astra", effort: "medium" },
+      balanced: { model: "gpt-6.10-sol", effort: "medium" },
       deep: { model: "gpt-6.2-astra", effort: "high" },
     });
-    assert.equal(cfgJson.backends.codex.workerDefaultModel, "gpt-6.2-astra");
+    assert.equal(cfgJson.backends.codex.workerDefaultModel, "gpt-6.10-sol");
     assert.equal(cfgJson.backends.codex.workerDefaultEffort, "medium");
 
     writeFileSync(path.join(claudeCfgDir, "settings.json"), "{bad json", "utf8");
@@ -561,7 +577,7 @@ test("--check handles auto dual-backend readiness, stderr ChatGPT auth, API key 
     assert.equal(malformed.status, 0, malformed.stderr);
     const malJson = JSON.parse(malformed.stdout);
     assert.equal(malJson.backends.claude.configuredModel, null);
-    assert.equal(malJson.backends.claude.workerDefaultModel, "opus");
+    assert.equal(malJson.backends.claude.workerDefaultModel, "sonnet");
     assert.equal(malJson.backends.codex.configuredModel, null);
     assert.equal(malJson.backends.codex.configuredEffort, null);
     assert.equal(malJson.backends.codex.latestSolModel, null);
@@ -600,7 +616,7 @@ test("isolation modes and command flags work cleanly for both Claude and Codex",
       "utf8",
     );
 
-    // Claude cold defaults to balanced opus (claude-opus-5-5) + effort medium, isolated empty dir, --safe-mode, never --bare, skips --add-dir
+    // Claude cold defaults to eco balanced sonnet (claude-sonnet-5-5) + effort medium, isolated empty dir, --safe-mode, never --bare, skips --add-dir
     const cCold = runWorker(["--backend", "claude", "--claude-bin", claudeBin, "--mode", "cold", "--cwd", repoRoot, "--add-dir", repoRoot, "--prompt", "cold"], {
       env: { FAKE_CLAUDE_TRACE: claudeTrace, CLAUDE_CONFIG_DIR: claudeCfg },
     });
@@ -610,7 +626,7 @@ test("isolation modes and command flags work cleanly for both Claude and Codex",
     assert.ok(trace.argv.includes("--safe-mode"));
     assert.ok(!trace.argv.includes("--add-dir"));
     assert.equal(trace.argv[trace.argv.indexOf("--tools") + 1], "");
-    assert.equal(trace.argv[trace.argv.indexOf("--model") + 1], "claude-opus-5-5");
+    assert.equal(trace.argv[trace.argv.indexOf("--model") + 1], "claude-sonnet-5-5");
     assert.equal(trace.argv[trace.argv.indexOf("--effort") + 1], "medium");
     assert.notEqual(path.resolve(trace.cwd), path.resolve(repoRoot));
     assert.deepEqual(trace.cwd_entries, []);
@@ -626,6 +642,11 @@ test("isolation modes and command flags work cleanly for both Claude and Codex",
     assert.ok(trace.argv.includes("--restricted"));
     assert.ok(trace.argv.includes("--strict-mcp-config"));
     assert.equal(trace.argv[trace.argv.indexOf("--permission-mode") + 1], "plan");
+    // Default readonly blocks recursive sub-agents (Agent/Task) plus write/web tools
+    const roDisallowed = trace.argv[trace.argv.indexOf("--disallowedTools") + 1].split(",");
+    for (const tool of ["Agent", "Task", "Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch"]) {
+      assert.ok(roDisallowed.includes(tool), `readonly --disallowedTools missing ${tool}`);
+    }
     assert.equal(runWorker(["--backend", "claude", "--claude-bin", claudeBin, "--resume", "--dangerously-skip-permissions", "--prompt", "bad"]).status, 2);
 
     // Claude readonly --allow-git-read retains --restricted + --strict-mcp-config, blocks --textconv, sets GIT_OPTIONAL_LOCKS=0
@@ -644,6 +665,9 @@ test("isolation modes and command flags work cleanly for both Claude and Codex",
     assert.match(trace.argv[trace.argv.indexOf("--allowedTools") + 1], /--no-ext-diff --no-textconv/);
     assert.match(trace.argv[trace.argv.indexOf("--disallowedTools") + 1], /--output/);
     assert.match(trace.argv[trace.argv.indexOf("--disallowedTools") + 1], /--textconv/);
+    const gitDisallowed = trace.argv[trace.argv.indexOf("--disallowedTools") + 1].split(",");
+    assert.ok(gitDisallowed.includes("Agent"));
+    assert.ok(gitDisallowed.includes("Task"));
     assert.match(trace.argv[trace.argv.indexOf("--append-system-prompt") + 1], /--no-ext-diff --no-textconv/);
     assert.equal(trace.git_config_count, "3");
     assert.equal(trace.git_config_key_2, "core.hooksPath");
@@ -659,7 +683,7 @@ test("isolation modes and command flags work cleanly for both Claude and Codex",
     assert.equal(trace.argv[trace.argv.indexOf("--worktree") + 1], "feat-1");
     assert.equal(trace.argv[trace.argv.indexOf("--permission-mode") + 1], "acceptEdits");
 
-    // Codex cold uses empty temp directory, auto-resolves latest visible astra for balanced default, and sets effort medium
+    // Codex cold uses empty temp directory, auto-resolves latest visible sol for eco balanced default, and sets effort medium
     const xCold = runWorker(
       ["--backend", "codex", "--codex-bin", codexBin, "--mode", "cold", "--cwd", repoRoot, "--prompt", "cold codex"],
       { env: { FAKE_CODEX_TRACE: codexTrace, CODEX_HOME: codexHome } },
@@ -670,7 +694,7 @@ test("isolation modes and command flags work cleanly for both Claude and Codex",
     assert.ok(trace.argv.includes("--ephemeral"));
     assert.ok(trace.argv.includes("--skip-git-repo-check"));
     assert.equal(trace.argv[trace.argv.indexOf("-s") + 1], "read-only");
-    assert.equal(trace.argv[trace.argv.indexOf("-m") + 1], "gpt-6.2-astra");
+    assert.equal(trace.argv[trace.argv.indexOf("-m") + 1], "gpt-6.10-sol");
     assert.ok(trace.argv.includes("model_reasoning_effort=medium"));
     assert.notEqual(path.resolve(trace.exec_cwd), path.resolve(repoRoot));
     assert.deepEqual(trace.exec_cwd_entries, []);
@@ -819,12 +843,7 @@ test("UTF-8 Traditional Chinese roundtrip, output extraction, and error propagat
 function spawnWorkerAsync(args, { env = {} } = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(python, ["-B", workerScript, ...args], {
-      env: {
-        ...process.env,
-        PYTHONIOENCODING: "utf-8",
-        CLI_OFFLOAD_NO_HISTORY: "1",
-        ...env,
-      },
+      env: isolatedEnv(env),
       stdio: ["ignore", "pipe", "pipe"],
     });
     let stdout = "";
@@ -1121,9 +1140,9 @@ test("--profile resolves fast, balanced, and deep tiers while explicit --model a
     );
     assert.equal(cBal.status, 0, cBal.stderr);
     trace = JSON.parse(readFileSync(claudeTrace, "utf8"));
-    assert.equal(trace.argv[trace.argv.indexOf("--model") + 1], "claude-opus-5-5");
+    assert.equal(trace.argv[trace.argv.indexOf("--model") + 1], "claude-sonnet-5-5");
     assert.equal(trace.argv[trace.argv.indexOf("--effort") + 1], "medium");
-    assert.equal(JSON.parse(cBal.stdout).model, "claude-opus-5.5");
+    assert.equal(JSON.parse(cBal.stdout).model, "claude-sonnet-5.5");
 
     const cDeep = runWorker(
       ["--backend", "claude", "--claude-bin", claudeBin, "--profile", "deep", "--format", "json", "--prompt", "deep"],
@@ -1131,10 +1150,11 @@ test("--profile resolves fast, balanced, and deep tiers while explicit --model a
     );
     assert.equal(cDeep.status, 0, cDeep.stderr);
     trace = JSON.parse(readFileSync(claudeTrace, "utf8"));
-    assert.equal(trace.argv[trace.argv.indexOf("--model") + 1], "claude-fable-5-2");
+    assert.equal(trace.argv[trace.argv.indexOf("--model") + 1], "claude-opus-5-5");
     assert.equal(trace.argv[trace.argv.indexOf("--effort") + 1], "high");
-    assert.equal(JSON.parse(cDeep.stdout).model, "claude-fable-5.2");
+    assert.equal(JSON.parse(cDeep.stdout).model, "claude-opus-5.5");
     assert.equal(JSON.parse(cDeep.stdout).effort, "high");
+    assert.equal(JSON.parse(cDeep.stdout).capped_from, undefined);
 
     // Dotted explicit input (claude-fable-5.2) normalizes to CLI hyphenated ID while displaying dotted version
     const cDot = runWorker(
@@ -1153,14 +1173,15 @@ test("--profile resolves fast, balanced, and deep tiers while explicit --model a
         env: {
           FAKE_CLAUDE_TRACE: claudeTrace,
           CLAUDE_CONFIG_DIR: emptyClaudeCfg,
-          FAKE_CLAUDE_STREAM_MODEL: "claude-fable-5-2",
+          FAKE_CLAUDE_STREAM_MODEL: "claude-opus-5-5",
         },
       },
     );
     assert.equal(cRuntime.status, 0, cRuntime.stderr);
     trace = JSON.parse(readFileSync(claudeTrace, "utf8"));
-    assert.equal(trace.argv[trace.argv.indexOf("--model") + 1], "fable");
-    assert.match(cRuntime.stderr, /model=claude-fable-5\.2 effort=high/);
+    assert.equal(trace.argv[trace.argv.indexOf("--model") + 1], "opus");
+    assert.match(cRuntime.stderr, /model=claude-opus-5\.5 effort=high/);
+    assert.doesNotMatch(cRuntime.stderr, /capped_from=/);
 
     const cDeepOverride = runWorker(
       ["--backend", "claude", "--claude-bin", claudeBin, "--profile", "deep", "--model", "haiku", "--prompt", "deep-haiku"],
@@ -1187,7 +1208,7 @@ test("--profile resolves fast, balanced, and deep tiers while explicit --model a
     );
     assert.equal(xBalanced.status, 0, xBalanced.stderr);
     trace = JSON.parse(readFileSync(codexTrace, "utf8"));
-    assert.equal(trace.argv[trace.argv.indexOf("-m") + 1], "gpt-6.2-astra");
+    assert.equal(trace.argv[trace.argv.indexOf("-m") + 1], "gpt-6.2-sol");
     assert.ok(trace.argv.includes("model_reasoning_effort=medium"));
 
     const xDeep = runWorker(
@@ -1678,6 +1699,512 @@ test("--scan-size reports git worktree readiness and --mode worktree fails fast 
     assert.equal(dirtyJson.dirtyWorkingTree, true);
     assert.equal(dirtyJson.worktreeReady, true);
     assert.equal(dirtyJson.recommendedWriteMode, "edit");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+function makeCodexHome(dir) {
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(
+    path.join(dir, "models_cache.json"),
+    JSON.stringify({
+      models: [
+        { slug: "gpt-6.2-sol", visibility: "list", priority: 1 },
+        { slug: "gpt-6.2-astra", visibility: "list", priority: 2 },
+        { slug: "gpt-6.1-terra", visibility: "list", priority: 3 },
+      ],
+    }),
+    "utf8",
+  );
+  return dir;
+}
+
+function makeClaudeCatalog(dir, ids) {
+  mkdirSync(path.join(dir, "cache", "model-catalog"), { recursive: true });
+  writeFileSync(
+    path.join(dir, "cache", "model-catalog", "test-cc.json"),
+    JSON.stringify({
+      version: 2,
+      catalog: { surface: "cc", config: { id: "cc", models: ids.map((id) => ({ id, name: id, section: "main" })) } },
+    }),
+    "utf8",
+  );
+  return dir;
+}
+
+function traceArgv(file) {
+  return JSON.parse(readFileSync(file, "utf8")).argv;
+}
+
+function argAfter(argv, flag) {
+  const idx = argv.indexOf(flag);
+  return idx === -1 ? undefined : argv[idx + 1];
+}
+
+function hasCodexEffort(argv) {
+  return argv.some((arg) => arg.startsWith("model_reasoning_effort="));
+}
+
+test("personal config: --check status, --set-config/--show-config/--reset-config lifecycle, and malformed fallback", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "cli-offload-config-"));
+  try {
+    const claudeBin = makeFakeClaude(path.join(root, "cbin"));
+    const codexBin = makeFakeCodex(path.join(root, "xbin"));
+    const cfgFile = path.join(root, "cfg", "nested", "config.json");
+    const env = {
+      CLI_OFFLOAD_CONFIG_FILE: cfgFile,
+      CLAUDE_CONFIG_DIR: makeFakeClaudeConfig(path.join(root, "claude-cfg")),
+      CODEX_HOME: makeCodexHome(path.join(root, "codex-home")),
+      FAKE_CLAUDE_LOGGED_IN: "1",
+      FAKE_CODEX_LOGGED_IN: "1",
+    };
+    const check = (extra = [], extraEnv = {}) => {
+      const res = runWorker(["--claude-bin", claudeBin, "--codex-bin", codexBin, "--check", ...extra], { env: { ...env, ...extraEnv } });
+      assert.equal(res.status, 0, res.stderr);
+      return JSON.parse(res.stdout);
+    };
+
+    // 1) Unconfigured: built-in eco, configConfigured=false, no warning
+    let checkJson = check();
+    assert.equal(checkJson.configConfigured, false);
+    assert.equal(checkJson.configFile, cfgFile);
+    assert.equal(checkJson.requestedBackend, "auto");
+    assert.equal(checkJson.config.preset, "eco");
+    assert.equal(checkJson.config.maxProfile, "deep");
+    assert.equal(checkJson.config.confirmBeforeDeep, true);
+    assert.equal(checkJson.config.respectCliDefault, false);
+    assert.equal(checkJson.config.hasProfileOverrides, false);
+    assert.equal(checkJson.config.warning, null);
+    assert.equal(checkJson.config.envOverrides.CLI_OFFLOAD_CONFIG_FILE, cfgFile);
+
+    const showText = runWorker(["--show-config"], { env });
+    assert.equal(showText.status, 0, showText.stderr);
+    assert.match(showText.stdout, /configured=False/);
+    assert.match(showText.stdout, /preset=eco/);
+    assert.match(showText.stdout, /claude: fast=claude-sonnet-5\.5@medium balanced=claude-sonnet-5\.5@medium deep=claude-opus-5\.5@high/);
+    assert.equal(existsSync(cfgFile), false, "--show-config must not create the config file");
+
+    // 2) --set-config burn + default backend persists atomically as LF JSON and flips configConfigured
+    const setRes = runWorker(["--set-config", "--preset", "burn", "--default-backend", "codex", "--format", "json"], { env });
+    assert.equal(setRes.status, 0, setRes.stderr);
+    const setJson = JSON.parse(setRes.stdout);
+    assert.equal(setJson.updated, true);
+    assert.equal(setJson.configConfigured, true);
+    assert.equal(setJson.config.preset, "burn");
+    assert.equal(setJson.config.confirmBeforeDeep, false);
+    assert.equal(setJson.profiles.claude.balanced.model, "claude-opus-5.5");
+    assert.equal(setJson.profiles.claude.deep.model, "claude-fable-5.2");
+    assert.equal(setJson.profiles.codex.balanced.model, "gpt-6.2-astra");
+    const rawSaved = readFileSync(cfgFile, "utf8");
+    assert.ok(rawSaved.endsWith("}\n"));
+    assert.ok(!rawSaved.includes("\r"));
+    const saved = JSON.parse(rawSaved);
+    assert.equal(saved.version, 1);
+    assert.equal(saved.preset, "burn");
+    assert.equal(saved.defaultBackend, "codex");
+    assert.equal(saved.respectCliDefault, false);
+    assert.deepEqual(readdirSync(path.dirname(cfgFile)), ["config.json"], "atomic write must not leave temp files");
+
+    checkJson = check();
+    assert.equal(checkJson.configConfigured, true);
+    assert.equal(checkJson.requestedBackend, "codex");
+    assert.equal(checkJson.backends.claude, undefined);
+    assert.equal(checkJson.backends.codex.workerDefaultModel, "gpt-6.2-astra");
+    assert.equal(check(["--backend", "claude"]).requestedBackend, "claude");
+    assert.equal(check([], { CLI_OFFLOAD_BACKEND: "auto" }).requestedBackend, "auto");
+
+    const showJson = JSON.parse(runWorker(["--show-config", "--format", "json"], { env: { ...env, CLI_OFFLOAD_PROFILE: "deep" } }).stdout);
+    assert.equal(showJson.configConfigured, true);
+    assert.equal(showJson.effective.backend, "codex");
+    assert.equal(showJson.effective.profile, "deep");
+    assert.equal(showJson.config.envOverrides.CLI_OFFLOAD_PROFILE, "deep");
+
+    // 3) Malformed JSON / non-object / invalid fields degrade gracefully with a warning
+    writeFileSync(cfgFile, "{not json", "utf8");
+    checkJson = check();
+    assert.equal(checkJson.configConfigured, false);
+    assert.equal(checkJson.config.preset, "eco");
+    assert.equal(typeof checkJson.config.warning, "string");
+    assert.ok(checkJson.config.warning.length > 0);
+    assert.equal(checkJson.backends.claude.workerDefaultModel, "claude-sonnet-5.5");
+    const malformedRun = runWorker(["--backend", "claude", "--claude-bin", claudeBin, "--format", "json", "--prompt", "still runs"], { env });
+    assert.equal(malformedRun.status, 0, malformedRun.stderr);
+    assert.equal(JSON.parse(malformedRun.stdout).model, "claude-sonnet-5.5");
+
+    writeFileSync(cfgFile, "[1, 2]", "utf8");
+    checkJson = check();
+    assert.equal(checkJson.configConfigured, false);
+    assert.match(checkJson.config.warning, /JSON object/);
+
+    writeFileSync(cfgFile, JSON.stringify({ version: 1, preset: "turbo", maxProfile: "huge", confirmBeforeDeep: "yes" }), "utf8");
+    checkJson = check();
+    assert.equal(checkJson.configConfigured, true);
+    assert.equal(checkJson.config.preset, "eco");
+    assert.equal(checkJson.config.maxProfile, "deep");
+    assert.equal(checkJson.config.confirmBeforeDeep, true);
+    assert.match(checkJson.config.warning, /unknown preset/);
+
+    // 4) --reset-config removes the file and restores unconfigured state; second reset is a no-op
+    const resetRes = runWorker(["--reset-config", "--format", "json"], { env });
+    assert.equal(resetRes.status, 0, resetRes.stderr);
+    assert.equal(JSON.parse(resetRes.stdout).removed, true);
+    assert.equal(existsSync(cfgFile), false);
+    assert.equal(check().configConfigured, false);
+    const resetAgain = runWorker(["--reset-config"], { env });
+    assert.equal(resetAgain.status, 0, resetAgain.stderr);
+    assert.match(resetAgain.stdout, /No CLI Offload config/);
+
+    // 5) --config-file flag beats CLI_OFFLOAD_CONFIG_FILE
+    const altFile = path.join(root, "alt", "config.json");
+    const altSet = runWorker(["--set-config", "--config-file", altFile, "--preset", "cli-default", "--format", "json"], { env });
+    assert.equal(altSet.status, 0, altSet.stderr);
+    assert.equal(JSON.parse(altSet.stdout).configFile, altFile);
+    assert.equal(existsSync(altFile), true);
+    assert.equal(existsSync(cfgFile), false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("presets: eco default, cli-default omits model/effort flags, burn uses opus/astra and fable/astra", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "cli-offload-presets-"));
+  try {
+    const claudeBin = makeFakeClaude(path.join(root, "cbin"));
+    const codexBin = makeFakeCodex(path.join(root, "xbin"));
+    const claudeTrace = path.join(root, "claude-trace.json");
+    const codexTrace = path.join(root, "codex-trace.json");
+    const cfgFile = path.join(root, "config.json");
+    const env = {
+      CLI_OFFLOAD_CONFIG_FILE: cfgFile,
+      CLAUDE_CONFIG_DIR: makeFakeClaudeConfig(path.join(root, "claude-cfg")),
+      CODEX_HOME: makeCodexHome(path.join(root, "codex-home")),
+      FAKE_CLAUDE_TRACE: claudeTrace,
+      FAKE_CODEX_TRACE: codexTrace,
+    };
+    const runClaude = (...extra) => {
+      const res = runWorker(["--backend", "claude", "--claude-bin", claudeBin, "--format", "json", "--prompt", "p", ...extra], { env });
+      assert.equal(res.status, 0, res.stderr);
+      return { json: JSON.parse(res.stdout), argv: traceArgv(claudeTrace) };
+    };
+    const runCodex = (...extra) => {
+      const res = runWorker(["--backend", "codex", "--codex-bin", codexBin, "--format", "json", "--prompt", "p", ...extra], { env });
+      assert.equal(res.status, 0, res.stderr);
+      return { json: JSON.parse(res.stdout), argv: traceArgv(codexTrace) };
+    };
+    const setConfig = (...flags) => {
+      const res = runWorker(["--set-config", "--format", "json", ...flags], { env });
+      assert.equal(res.status, 0, res.stderr);
+      return JSON.parse(res.stdout);
+    };
+
+    // eco (unconfigured built-in default)
+    let run = runClaude();
+    assert.equal(run.json.profile, "balanced");
+    assert.equal(argAfter(run.argv, "--model"), "claude-sonnet-5-5");
+    assert.equal(argAfter(run.argv, "--effort"), "medium");
+    run = runClaude("--profile", "deep");
+    assert.equal(argAfter(run.argv, "--model"), "claude-opus-5-5");
+    assert.equal(argAfter(run.argv, "--effort"), "high");
+    run = runCodex("--profile", "deep");
+    assert.equal(argAfter(run.argv, "-m"), "gpt-6.2-astra");
+    assert.ok(run.argv.includes("model_reasoning_effort=high"));
+
+    // cli-default: omit --model/-m and --effort/-c on every tier
+    let cfg = setConfig("--preset", "cli-default");
+    assert.equal(cfg.config.preset, "cli-default");
+    assert.equal(cfg.config.respectCliDefault, true);
+    assert.equal(cfg.config.confirmBeforeDeep, true);
+    assert.deepEqual(cfg.profiles.claude.deep, { model: "default", effort: "default" });
+    for (const profile of ["fast", "balanced", "deep"]) {
+      run = runClaude("--profile", profile);
+      assert.ok(!run.argv.includes("--model"), `cli-default ${profile} must omit --model`);
+      assert.ok(!run.argv.includes("--effort"), `cli-default ${profile} must omit --effort`);
+      assert.equal(run.json.model, "default");
+      assert.equal(run.json.effort, "default");
+      run = runCodex("--profile", profile);
+      assert.ok(!run.argv.includes("-m"), `cli-default ${profile} must omit -m`);
+      assert.ok(!run.argv.includes("-c"), `cli-default ${profile} must omit -c`);
+    }
+    // Explicit --model still overrides under cli-default
+    run = runClaude("--model", "haiku");
+    assert.equal(argAfter(run.argv, "--model"), "claude-haiku-5-5");
+    assert.ok(!run.argv.includes("--effort"));
+
+    // burn: balanced ->opus/astra @ medium, deep -> fable/astra @ high
+    cfg = setConfig("--preset", "burn");
+    assert.equal(cfg.config.respectCliDefault, false);
+    assert.equal(cfg.config.confirmBeforeDeep, false);
+    run = runClaude("--profile", "balanced");
+    assert.equal(argAfter(run.argv, "--model"), "claude-opus-5-5");
+    assert.equal(argAfter(run.argv, "--effort"), "medium");
+    run = runClaude("--profile", "deep");
+    assert.equal(argAfter(run.argv, "--model"), "claude-fable-5-2");
+    assert.equal(argAfter(run.argv, "--effort"), "high");
+    run = runCodex("--profile", "balanced");
+    assert.equal(argAfter(run.argv, "-m"), "gpt-6.2-astra");
+    assert.ok(run.argv.includes("model_reasoning_effort=medium"));
+    run = runCodex("--profile", "deep");
+    assert.equal(argAfter(run.argv, "-m"), "gpt-6.2-astra");
+    assert.ok(run.argv.includes("model_reasoning_effort=high"));
+    run = runCodex("--profile", "fast");
+    assert.equal(argAfter(run.argv, "-m"), "gpt-6.2-sol");
+
+    // --profile cli-default omits flags even under burn
+    run = runClaude("--profile", "cli-default");
+    assert.equal(run.json.profile, "cli-default");
+    assert.ok(!run.argv.includes("--model"));
+    assert.ok(!run.argv.includes("--effort"));
+
+    // Inline --preset without --set-config applies to this run only
+    run = runClaude("--preset", "eco", "--profile", "deep");
+    assert.equal(argAfter(run.argv, "--model"), "claude-opus-5-5");
+    assert.equal(JSON.parse(readFileSync(cfgFile, "utf8")).preset, "burn");
+
+    // --confirm-before-deep override in the same --set-config command wins over preset default
+    cfg = setConfig("--preset", "burn", "--confirm-before-deep");
+    assert.equal(cfg.config.confirmBeforeDeep, true);
+    assert.equal(cfg.config.preset, "burn");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("maxProfile cap from config and CLI_OFFLOAD_MAX_PROFILE clamps deep and reports capped_from", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "cli-offload-cap-"));
+  try {
+    const claudeBin = makeFakeClaude(path.join(root, "cbin"));
+    const codexBin = makeFakeCodex(path.join(root, "xbin"));
+    const claudeTrace = path.join(root, "claude-trace.json");
+    const codexTrace = path.join(root, "codex-trace.json");
+    const cfgFile = path.join(root, "config.json");
+    const historyFile = path.join(root, "history.jsonl");
+    const env = {
+      CLI_OFFLOAD_CONFIG_FILE: cfgFile,
+      CLAUDE_CONFIG_DIR: makeFakeClaudeConfig(path.join(root, "claude-cfg")),
+      CODEX_HOME: makeCodexHome(path.join(root, "codex-home")),
+      FAKE_CLAUDE_TRACE: claudeTrace,
+      FAKE_CODEX_TRACE: codexTrace,
+      FAKE_CLAUDE_LOGGED_IN: "1",
+      FAKE_CODEX_LOGGED_IN: "1",
+    };
+
+    const setRes = runWorker(["--set-config", "--max-profile", "balanced", "--format", "json"], { env });
+    assert.equal(setRes.status, 0, setRes.stderr);
+    assert.equal(JSON.parse(setRes.stdout).config.maxProfile, "balanced");
+
+    // JSON payload + history record carry capped_from
+    const cDeep = runWorker(
+      ["--backend", "claude", "--claude-bin", claudeBin, "--profile", "deep", "--history-file", historyFile, "--format", "json", "--prompt", "deep"],
+      { env: { ...env, CLI_OFFLOAD_NO_HISTORY: "0" } },
+    );
+    assert.equal(cDeep.status, 0, cDeep.stderr);
+    let argv = traceArgv(claudeTrace);
+    assert.equal(argAfter(argv, "--model"), "claude-sonnet-5-5");
+    assert.equal(argAfter(argv, "--effort"), "medium");
+    const deepJson = JSON.parse(cDeep.stdout);
+    assert.equal(deepJson.profile, "balanced");
+    assert.equal(deepJson.capped_from, "deep");
+    const histRec = JSON.parse(readFileSync(historyFile, "utf8").trim().split("\n").at(-1));
+    assert.equal(histRec.profile, "balanced");
+    assert.equal(histRec.capped_from, "deep");
+
+    // Text footer carries capped_from only when capped
+    const cDeepText = runWorker(["--backend", "claude", "--claude-bin", claudeBin, "--profile", "deep", "--prompt", "deep"], { env });
+    assert.equal(cDeepText.status, 0, cDeepText.stderr);
+    assert.match(cDeepText.stderr, /\[cli-worker\] backend=claude .* capped_from=deep/);
+    const cFastText = runWorker(["--backend", "claude", "--claude-bin", claudeBin, "--profile", "fast", "--prompt", "fast"], { env });
+    assert.equal(cFastText.status, 0, cFastText.stderr);
+    assert.doesNotMatch(cFastText.stderr, /capped_from=/);
+
+    // Explicit --model still overrides the capped tier's model (effort follows the capped tier)
+    const cExplicit = runWorker(
+      ["--backend", "claude", "--claude-bin", claudeBin, "--profile", "deep", "--model", "opus", "--format", "json", "--prompt", "x"],
+      { env },
+    );
+    assert.equal(cExplicit.status, 0, cExplicit.stderr);
+    argv = traceArgv(claudeTrace);
+    assert.equal(argAfter(argv, "--model"), "claude-opus-5-5");
+    assert.equal(argAfter(argv, "--effort"), "medium");
+    assert.equal(JSON.parse(cExplicit.stdout).capped_from, "deep");
+
+    // CLI_OFFLOAD_MAX_PROFILE env beats config maxProfile
+    const xDeep = runWorker(
+      ["--backend", "codex", "--codex-bin", codexBin, "--profile", "deep", "--format", "json", "--prompt", "x"],
+      { env: { ...env, CLI_OFFLOAD_MAX_PROFILE: "fast" } },
+    );
+    assert.equal(xDeep.status, 0, xDeep.stderr);
+    argv = traceArgv(codexTrace);
+    assert.equal(argAfter(argv, "-m"), "gpt-6.2-sol");
+    assert.ok(argv.includes("model_reasoning_effort=medium"));
+    assert.equal(JSON.parse(xDeep.stdout).profile, "fast");
+    assert.equal(JSON.parse(xDeep.stdout).capped_from, "deep");
+
+    // --check reflects the cap in per-backend profiles
+    const checkRes = runWorker(["--claude-bin", claudeBin, "--codex-bin", codexBin, "--check"], { env });
+    assert.equal(checkRes.status, 0, checkRes.stderr);
+    const checkJson = JSON.parse(checkRes.stdout);
+    assert.deepEqual(checkJson.backends.claude.profiles.deep, { model: "claude-sonnet-5.5", effort: "medium", cappedTo: "balanced" });
+    assert.deepEqual(checkJson.backends.codex.profiles.deep, { model: "gpt-6.2-sol", effort: "medium", cappedTo: "balanced" });
+    const envCheck = JSON.parse(
+      runWorker(["--claude-bin", claudeBin, "--codex-bin", codexBin, "--check"], { env: { ...env, CLI_OFFLOAD_MAX_PROFILE: "fast", CLI_OFFLOAD_PROFILE: "deep" } }).stdout,
+    );
+    assert.equal(envCheck.profileSelection.profile, "fast");
+    assert.equal(envCheck.profileSelection.cappedFrom, "deep");
+    assert.equal(envCheck.backends.claude.profiles.balanced.cappedTo, "fast");
+    assert.equal(envCheck.backends.claude.workerDefaultProfile, "fast");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("CLI_OFFLOAD_PROFILE env and --set-profile per-profile overrides resolve with correct precedence", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "cli-offload-overrides-"));
+  try {
+    const claudeBin = makeFakeClaude(path.join(root, "cbin"));
+    const codexBin = makeFakeCodex(path.join(root, "xbin"));
+    const claudeTrace = path.join(root, "claude-trace.json");
+    const codexTrace = path.join(root, "codex-trace.json");
+    const cfgFile = path.join(root, "config.json");
+    const env = {
+      CLI_OFFLOAD_CONFIG_FILE: cfgFile,
+      CLAUDE_CONFIG_DIR: makeFakeClaudeConfig(path.join(root, "claude-cfg")),
+      CODEX_HOME: makeCodexHome(path.join(root, "codex-home")),
+      FAKE_CLAUDE_TRACE: claudeTrace,
+      FAKE_CODEX_TRACE: codexTrace,
+    };
+    const runClaude = (extra, extraEnv = {}) => {
+      const res = runWorker(["--backend", "claude", "--claude-bin", claudeBin, "--format", "json", "--prompt", "p", ...extra], { env: { ...env, ...extraEnv } });
+      assert.equal(res.status, 0, res.stderr);
+      return { json: JSON.parse(res.stdout), argv: traceArgv(claudeTrace) };
+    };
+    const runCodex = (extra, extraEnv = {}) => {
+      const res = runWorker(["--backend", "codex", "--codex-bin", codexBin, "--format", "json", "--prompt", "p", ...extra], { env: { ...env, ...extraEnv } });
+      assert.equal(res.status, 0, res.stderr);
+      return { json: JSON.parse(res.stdout), argv: traceArgv(codexTrace) };
+    };
+
+    // CLI_OFFLOAD_PROFILE env selects the tier when --profile is absent
+    let run = runClaude([], { CLI_OFFLOAD_PROFILE: "deep" });
+    assert.equal(run.json.profile, "deep");
+    assert.equal(argAfter(run.argv, "--model"), "claude-opus-5-5");
+    assert.equal(argAfter(run.argv, "--effort"), "high");
+    run = runClaude([], { CLI_OFFLOAD_PROFILE: "cli-default" });
+    assert.equal(run.json.profile, "cli-default");
+    assert.ok(!run.argv.includes("--model"));
+    assert.ok(!run.argv.includes("--effort"));
+    run = runClaude(["--profile", "fast"], { CLI_OFFLOAD_PROFILE: "deep" });
+    assert.equal(run.json.profile, "fast");
+    assert.equal(argAfter(run.argv, "--model"), "claude-sonnet-5-5");
+    run = runClaude([], { CLI_OFFLOAD_PROFILE: "bogus" });
+    assert.equal(run.json.profile, "balanced");
+
+    // --set-profile custom per-profile overrides
+    let setRes = runWorker(
+      ["--set-config", "--set-profile", "deep:claude:haiku:low", "--set-profile", "balanced:codex:terra", "--format", "json"],
+      { env },
+    );
+    assert.equal(setRes.status, 0, setRes.stderr);
+    let setJson = JSON.parse(setRes.stdout);
+    assert.equal(setJson.config.hasProfileOverrides, true);
+    assert.deepEqual(setJson.config.profileOverrides.deep.claude, { model: "haiku", effort: "low" });
+    assert.deepEqual(setJson.config.profileOverrides.balanced.codex, { model: "terra" });
+    assert.deepEqual(JSON.parse(readFileSync(cfgFile, "utf8")).profiles.deep.claude, { model: "haiku", effort: "low" });
+    run = runClaude(["--profile", "deep"]);
+    assert.equal(argAfter(run.argv, "--model"), "claude-haiku-5-5");
+    assert.equal(argAfter(run.argv, "--effort"), "low");
+    run = runCodex(["--profile", "balanced"]);
+    assert.equal(argAfter(run.argv, "-m"), "gpt-6.1-terra");
+    assert.ok(run.argv.includes("model_reasoning_effort=medium"));
+    // Explicit --effort beats override effort
+    run = runClaude(["--profile", "deep", "--effort", "max"]);
+    assert.equal(argAfter(run.argv, "--model"), "claude-haiku-5-5");
+    assert.equal(argAfter(run.argv, "--effort"), "max");
+
+    // Under respectCliDefault, only tiers with an override pass model flags
+    setRes = runWorker(["--set-config", "--preset", "cli-default", "--set-profile", "deep:claude:opus", "--format", "json"], { env });
+    assert.equal(setRes.status, 0, setRes.stderr);
+    setJson = JSON.parse(setRes.stdout);
+    assert.equal(setJson.config.respectCliDefault, true);
+    assert.deepEqual(setJson.config.profileOverrides.deep.claude, { model: "opus" });
+    run = runClaude(["--profile", "deep"]);
+    assert.equal(argAfter(run.argv, "--model"), "claude-opus-5-5");
+    assert.ok(!run.argv.includes("--effort"));
+    run = runClaude(["--profile", "balanced"]);
+    assert.ok(!run.argv.includes("--model"));
+    run = runCodex(["--profile", "balanced"]);
+    assert.equal(argAfter(run.argv, "-m"), "gpt-6.1-terra");
+    assert.ok(!hasCodexEffort(run.argv));
+
+    // --clear-profile-overrides drops every override
+    setRes = runWorker(["--set-config", "--clear-profile-overrides", "--format", "json"], { env });
+    assert.equal(setRes.status, 0, setRes.stderr);
+    setJson = JSON.parse(setRes.stdout);
+    assert.equal(setJson.config.hasProfileOverrides, false);
+    assert.equal(setJson.config.preset, "cli-default");
+    run = runClaude(["--profile", "deep"]);
+    assert.ok(!run.argv.includes("--model"));
+
+    // Switching --preset clears stale overrides unless --keep-profile-overrides is passed
+    runWorker(["--set-config", "--preset", "eco", "--set-profile", "fast:claude:haiku"], { env });
+    setJson = JSON.parse(runWorker(["--set-config", "--preset", "burn", "--keep-profile-overrides", "--format", "json"], { env }).stdout);
+    assert.deepEqual(setJson.config.profileOverrides.fast.claude, { model: "haiku" });
+    setJson = JSON.parse(runWorker(["--set-config", "--preset", "eco", "--format", "json"], { env }).stdout);
+    assert.equal(setJson.config.hasProfileOverrides, false);
+
+    // Invalid --set-profile formats exit 2 and leave the file untouched
+    const before = readFileSync(cfgFile, "utf8");
+    for (const bad of ["ultra:claude:opus", "deep:gemini:x", "deep:claude:", "deep:claude:opus:turbo", "deep:claude"]) {
+      const badRes = runWorker(["--set-config", "--set-profile", bad], { env });
+      assert.equal(badRes.status, 2, `expected exit 2 for ${bad}: ${badRes.stderr}`);
+      assert.match(badRes.stderr, /--set-profile/);
+    }
+    assert.equal(readFileSync(cfgFile, "utf8"), before);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("Claude fable alias auto-downgrades to latest opus when the catalog lacks fable, but not without a catalog", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "cli-offload-fable-"));
+  try {
+    const claudeBin = makeFakeClaude(path.join(root, "cbin"));
+    const claudeTrace = path.join(root, "claude-trace.json");
+    const cfgFile = path.join(root, "config.json");
+    const noFableCfg = makeClaudeCatalog(path.join(root, "claude-no-fable"), ["claude-opus-5-5", "claude-sonnet-5-5"]);
+    const emptyCfg = path.join(root, "claude-empty");
+    mkdirSync(emptyCfg, { recursive: true });
+    const env = { CLI_OFFLOAD_CONFIG_FILE: cfgFile, FAKE_CLAUDE_TRACE: claudeTrace, FAKE_CLAUDE_LOGGED_IN: "1" };
+    assert.equal(runWorker(["--set-config", "--preset", "burn"], { env }).status, 0);
+
+    const runDeep = (cfgDir, extra = []) => {
+      const res = runWorker(
+        ["--backend", "claude", "--claude-bin", claudeBin, "--profile", "deep", "--format", "json", "--prompt", "p", ...extra],
+        { env: { ...env, CLAUDE_CONFIG_DIR: cfgDir } },
+      );
+      assert.equal(res.status, 0, res.stderr);
+      return { json: JSON.parse(res.stdout), argv: traceArgv(claudeTrace) };
+    };
+
+    // Catalog has opus+sonnet but no fable -> profile deep downgrades to latest opus
+    let run = runDeep(noFableCfg);
+    assert.equal(argAfter(run.argv, "--model"), "claude-opus-5-5");
+    assert.equal(argAfter(run.argv, "--effort"), "high");
+    assert.equal(run.json.model, "claude-opus-5.5");
+
+    const checkRes = runWorker(["--backend", "claude", "--claude-bin", claudeBin, "--check"], { env: { ...env, CLAUDE_CONFIG_DIR: noFableCfg } });
+    assert.equal(checkRes.status, 0, checkRes.stderr);
+    assert.equal(JSON.parse(checkRes.stdout).backends.claude.profiles.deep.model, "claude-opus-5.5");
+
+    // Explicit --model is never downgraded
+    run = runDeep(noFableCfg, ["--model", "claude-fable-5.2"]);
+    assert.equal(argAfter(run.argv, "--model"), "claude-fable-5-2");
+    run = runDeep(noFableCfg, ["--model", "fable"]);
+    assert.equal(argAfter(run.argv, "--model"), "fable");
+
+    // No catalog at all -> keep the fable alias for the CLI to resolve
+    run = runDeep(emptyCfg);
+    assert.equal(argAfter(run.argv, "--model"), "fable");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

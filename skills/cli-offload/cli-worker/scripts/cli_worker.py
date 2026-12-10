@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import copy
 import json
 import os
 import queue
@@ -48,21 +49,54 @@ GIT_READ_ALLOWED_TOOLS = (
     "Bash(git status*)"
 )
 GIT_READ_DISALLOWED_TOOLS = (
-    "Edit,Write,NotebookEdit,WebFetch,WebSearch,"
+    "Agent,Task,Edit,Write,NotebookEdit,WebFetch,WebSearch,"
     "Bash(git *--output*),Bash(git *-o *),Bash(git *--ext-diff*),"
     "Bash(git *--textconv*),Bash(git *-c *),Bash(git *--config*),Bash(git *--exec*)"
 )
+READONLY_DISALLOWED_TOOLS = "Agent,Task,Edit,Write,NotebookEdit,WebFetch,WebSearch"
 GIT_READ_SYSTEM_HINT = (
     "For git commands, always include --no-ext-diff --no-textconv on "
     "git diff/log/show and never pass --output."
 )
 WIN_CMD_UNSAFE_RE = re.compile(r'[&|<>^%!"\r\n]')
 PROFILES = ("fast", "balanced", "deep")
-PROFILE_DEFAULTS: dict[str, dict[str, tuple[str, str]]] = {
-    "fast": {"claude": ("sonnet", "medium"), "codex": ("sol", "medium")},
-    "balanced": {"claude": ("opus", "medium"), "codex": ("astra", "medium")},
-    "deep": {"claude": ("fable", "high"), "codex": ("astra", "high")},
+REQUESTABLE_PROFILES = PROFILES + ("cli-default",)
+PROFILE_RANK = {"fast": 0, "balanced": 1, "deep": 2}
+PRESETS = ("eco", "cli-default", "burn")
+CONFIG_BACKENDS = ("claude", "codex")
+CONFIG_VERSION = 1
+EFFORT_CHOICES = ("low", "medium", "high", "xhigh", "max", "ultra", "default")
+CONFIG_ENV_VARS = (
+    "CLI_OFFLOAD_CONFIG_FILE",
+    "CLI_OFFLOAD_BACKEND",
+    "CLI_OFFLOAD_PROFILE",
+    "CLI_OFFLOAD_MAX_PROFILE",
+)
+# Built-in model tiers per preset. (None, None) omits --model/-m and --effort/-c so
+# the CLI's own ~/.claude/settings.json or ~/.codex/config.toml default applies.
+PRESET_DEFAULTS: dict[str, dict[str, dict[str, tuple[str | None, str | None]]]] = {
+    "eco": {
+        "fast": {"claude": ("sonnet", "medium"), "codex": ("sol", "medium")},
+        "balanced": {"claude": ("sonnet", "medium"), "codex": ("sol", "medium")},
+        "deep": {"claude": ("opus", "high"), "codex": ("astra", "high")},
+    },
+    "cli-default": {
+        "fast": {"claude": (None, None), "codex": (None, None)},
+        "balanced": {"claude": (None, None), "codex": (None, None)},
+        "deep": {"claude": (None, None), "codex": (None, None)},
+    },
+    "burn": {
+        "fast": {"claude": ("sonnet", "medium"), "codex": ("sol", "medium")},
+        "balanced": {"claude": ("opus", "medium"), "codex": ("astra", "medium")},
+        "deep": {"claude": ("fable", "high"), "codex": ("astra", "high")},
+    },
 }
+PRESET_META: dict[str, dict[str, object]] = {
+    "eco": {"confirmBeforeDeep": True, "respectCliDefault": False, "maxProfile": "deep"},
+    "cli-default": {"confirmBeforeDeep": True, "respectCliDefault": True, "maxProfile": "deep"},
+    "burn": {"confirmBeforeDeep": False, "respectCliDefault": False, "maxProfile": "deep"},
+}
+PROFILE_DEFAULTS = PRESET_DEFAULTS["eco"]
 CLAUDE_MODEL_FAMILIES = ("fable", "opus", "sonnet", "haiku")
 CODEX_MODEL_FAMILIES = ("astra", "sol", "terra", "luna")
 CLAUDE_HYPHEN_VER_RE = re.compile(
@@ -1315,22 +1349,56 @@ def resolve_latest_codex_sol_model(
     return resolve_latest_codex_model("sol", home=home, env=env)
 
 
+def _cap_profile(requested: str, max_profile: str) -> tuple[str, str | None]:
+    """Clamp a requested tier to maxProfile; return (effective, capped_from or None)."""
+    if (
+        requested in PROFILE_RANK
+        and max_profile in PROFILE_RANK
+        and PROFILE_RANK[requested] > PROFILE_RANK[max_profile]
+    ):
+        return (max_profile, requested)
+    return (requested, None)
+
+
 def _resolve_backend_profiles(
     backend: str,
     *,
     home: Path | None = None,
     env: Mapping[str, str] | None = None,
+    config: Mapping[str, object] | None = None,
+    max_profile: str = "deep",
 ) -> dict[str, dict[str, str]]:
     resolved: dict[str, dict[str, str]] = {}
     for prof_name in PROFILES:
+        effective, capped_from = _cap_profile(prof_name, max_profile)
         model, effort = _resolve_profile_model_effort(
-            backend, prof_name, None, None, home=home, env=env
+            backend, effective, None, None, home=home, env=env, config=config
         )
-        resolved[prof_name] = {
+        entry = {
             "model": _format_display_model(model),
             "effort": effort or "default",
         }
+        if capped_from:
+            entry["cappedTo"] = effective
+        resolved[prof_name] = entry
     return resolved
+
+
+def _resolve_worker_default(
+    backend: str,
+    *,
+    home: Path | None = None,
+    env: Mapping[str, str] | None = None,
+    config: Mapping[str, object] | None = None,
+    default_profile: str = "balanced",
+    max_profile: str = "deep",
+) -> tuple[str, str, str]:
+    """Return (profile, display model, display effort) for a run without --profile/--model."""
+    effective, _ = _cap_profile(default_profile, max_profile)
+    model, effort = _resolve_profile_model_effort(
+        backend, effective, None, None, home=home, env=env, config=config
+    )
+    return (effective, _format_display_model(model), effort or "default")
 
 
 def check_claude_readiness(
@@ -1339,6 +1407,9 @@ def check_claude_readiness(
     timeout: int = 15,
     env: Mapping[str, str] | None = None,
     home: Path | None = None,
+    config: Mapping[str, object] | None = None,
+    default_profile: str = "balanced",
+    max_profile: str = "deep",
 ) -> dict:
     """Verify local Claude CLI binary and login state without spending API quota."""
     active_env = os.environ if env is None else env
@@ -1349,7 +1420,17 @@ def check_claude_readiness(
         )
         for fam in CLAUDE_MODEL_FAMILIES
     }
-    profiles = _resolve_backend_profiles("claude", home=home, env=active_env)
+    profiles = _resolve_backend_profiles(
+        "claude", home=home, env=active_env, config=config, max_profile=max_profile
+    )
+    default_tier, default_model, default_effort = _resolve_worker_default(
+        "claude",
+        home=home,
+        env=active_env,
+        config=config,
+        default_profile=default_profile,
+        max_profile=max_profile,
+    )
     result: dict[str, object] = {
         "ok": False,
         "backend": "claude",
@@ -1363,8 +1444,9 @@ def check_claude_readiness(
         "configuredModel": _read_claude_configured_model(home=home, env=active_env),
         "resolvedModels": resolved_models,
         "profiles": profiles,
-        "workerDefaultModel": profiles["balanced"]["model"],
-        "workerDefaultEffort": profiles["balanced"]["effort"],
+        "workerDefaultProfile": default_tier,
+        "workerDefaultModel": default_model,
+        "workerDefaultEffort": default_effort,
         "error": None,
     }
     if binary is None:
@@ -1418,6 +1500,9 @@ def check_codex_readiness(
     timeout: int = 15,
     env: Mapping[str, str] | None = None,
     home: Path | None = None,
+    config: Mapping[str, object] | None = None,
+    default_profile: str = "balanced",
+    max_profile: str = "deep",
 ) -> dict:
     """Verify local Codex CLI binary and login state without spending API quota."""
     active_env = os.environ if env is None else env
@@ -1429,7 +1514,17 @@ def check_codex_readiness(
     for fam in CODEX_MODEL_FAMILIES:
         fam_slug = resolve_latest_codex_model(fam, home=home, env=active_env)
         resolved_models[fam] = _format_display_model(fam_slug) if fam_slug else None
-    profiles = _resolve_backend_profiles("codex", home=home, env=active_env)
+    profiles = _resolve_backend_profiles(
+        "codex", home=home, env=active_env, config=config, max_profile=max_profile
+    )
+    default_tier, default_model, default_effort = _resolve_worker_default(
+        "codex",
+        home=home,
+        env=active_env,
+        config=config,
+        default_profile=default_profile,
+        max_profile=max_profile,
+    )
     result: dict[str, object] = {
         "ok": False,
         "backend": "codex",
@@ -1444,8 +1539,9 @@ def check_codex_readiness(
         "latestAstraModel": latest_astra,
         "resolvedModels": resolved_models,
         "profiles": profiles,
-        "workerDefaultModel": profiles["balanced"]["model"],
-        "workerDefaultEffort": profiles["balanced"]["effort"],
+        "workerDefaultProfile": default_tier,
+        "workerDefaultModel": default_model,
+        "workerDefaultEffort": default_effort,
         "error": None,
     }
     if binary is None:
@@ -1533,6 +1629,331 @@ def _resolve_claude_model(
     return _normalize_claude_cli_model(cleaned)
 
 
+def _default_user_config(preset: str = "eco") -> dict[str, object]:
+    active_preset = preset if preset in PRESETS else "eco"
+    meta = PRESET_META[active_preset]
+    return {
+        "version": CONFIG_VERSION,
+        "preset": active_preset,
+        "defaultBackend": "auto",
+        "respectCliDefault": bool(meta["respectCliDefault"]),
+        "maxProfile": str(meta["maxProfile"]),
+        "confirmBeforeDeep": bool(meta["confirmBeforeDeep"]),
+        "profiles": {},
+    }
+
+
+def _resolve_config_path(
+    explicit: str | None = None,
+    *,
+    home: Path | None = None,
+    env: Mapping[str, str] | None = None,
+) -> Path:
+    """Resolve the personal config path: --config-file > CLI_OFFLOAD_CONFIG_FILE > ~/.config."""
+    if explicit and explicit.strip():
+        return Path(explicit).expanduser()
+    active_env = os.environ if env is None else env
+    env_path = active_env.get("CLI_OFFLOAD_CONFIG_FILE", "").strip()
+    if env_path:
+        return Path(env_path).expanduser()
+    user_home = Path.home() if home is None else home
+    return user_home / ".config" / "cli-offload" / "config.json"
+
+
+def _normalize_profile_overrides(
+    raw: object,
+    warnings: list[str],
+) -> dict[str, dict[str, dict[str, str | None]]]:
+    result: dict[str, dict[str, dict[str, str | None]]] = {}
+    if raw is None:
+        return result
+    if not isinstance(raw, Mapping):
+        warnings.append("ignored non-object 'profiles'")
+        return result
+    for tier, tier_val in raw.items():
+        if tier not in PROFILES:
+            warnings.append(f"ignored unknown profile tier {tier!r}")
+            continue
+        if not isinstance(tier_val, Mapping):
+            warnings.append(f"ignored non-object profiles.{tier}")
+            continue
+        for backend, entry in tier_val.items():
+            if backend not in CONFIG_BACKENDS:
+                warnings.append(f"ignored unknown backend profiles.{tier}.{backend}")
+                continue
+            if not isinstance(entry, Mapping):
+                warnings.append(f"ignored non-object profiles.{tier}.{backend}")
+                continue
+            model = entry.get("model")
+            if not isinstance(model, str) or not model.strip():
+                warnings.append(f"ignored profiles.{tier}.{backend} without a non-empty 'model'")
+                continue
+            effort = entry.get("effort")
+            if effort is not None:
+                if isinstance(effort, str) and effort.strip().lower() in EFFORT_CHOICES:
+                    effort = effort.strip().lower()
+                else:
+                    warnings.append(f"ignored invalid effort {effort!r} in profiles.{tier}.{backend}")
+                    effort = None
+            result.setdefault(tier, {})[backend] = {"model": model.strip(), "effort": effort}
+    return result
+
+
+def _normalize_user_config(raw: Mapping[str, object]) -> tuple[dict[str, object], list[str]]:
+    """Validate a parsed config object field by field; invalid fields fall back with a warning."""
+    warnings: list[str] = []
+    version = raw.get("version", CONFIG_VERSION)
+    if isinstance(version, bool) or version != CONFIG_VERSION:
+        warnings.append(f"unsupported config version {version!r}; reading as version {CONFIG_VERSION}")
+    preset = raw.get("preset", "eco")
+    if not isinstance(preset, str) or preset.strip().lower() not in PRESETS:
+        warnings.append(f"unknown preset {preset!r}; using 'eco'")
+        preset = "eco"
+    config = _default_user_config(preset.strip().lower())
+
+    backend = raw.get("defaultBackend")
+    if backend is not None:
+        if isinstance(backend, str) and backend.strip().lower() in BACKENDS:
+            config["defaultBackend"] = backend.strip().lower()
+        else:
+            warnings.append(f"ignored invalid defaultBackend {backend!r}")
+    for key in ("respectCliDefault", "confirmBeforeDeep"):
+        value = raw.get(key)
+        if value is None:
+            continue
+        if isinstance(value, bool):
+            config[key] = value
+        else:
+            warnings.append(f"ignored non-boolean {key} {value!r}")
+    max_profile = raw.get("maxProfile")
+    if max_profile is not None:
+        if isinstance(max_profile, str) and max_profile.strip().lower() in PROFILES:
+            config["maxProfile"] = max_profile.strip().lower()
+        else:
+            warnings.append(f"ignored invalid maxProfile {max_profile!r}")
+    config["profiles"] = _normalize_profile_overrides(raw.get("profiles"), warnings)
+    return (config, warnings)
+
+
+def _load_user_config(config_path: Path) -> tuple[dict[str, object], bool, str | None]:
+    """Load personal config; never raises. Returns (config, configured, warning)."""
+    fallback = "using built-in 'eco' defaults"
+    try:
+        if not config_path.is_file():
+            if config_path.exists():
+                return (
+                    _default_user_config(),
+                    False,
+                    f"Config path is not a regular file: {config_path}; {fallback}.",
+                )
+            return (_default_user_config(), False, None)
+        text = config_path.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError) as exc:
+        return (_default_user_config(), False, f"Could not read {config_path}: {exc}; {fallback}.")
+    try:
+        parsed = json.loads(text)
+    except json.JSONDecodeError as exc:
+        return (
+            _default_user_config(),
+            False,
+            f"Malformed JSON in {config_path} ({exc.msg} at line {exc.lineno}); {fallback}.",
+        )
+    if not isinstance(parsed, dict):
+        return (
+            _default_user_config(),
+            False,
+            f"Top-level value in {config_path} must be a JSON object; {fallback}.",
+        )
+    config, warnings = _normalize_user_config(parsed)
+    return (config, True, "; ".join(warnings) if warnings else None)
+
+
+def _serialize_user_config(config: Mapping[str, object]) -> dict[str, object]:
+    profiles_out: dict[str, dict[str, dict[str, str]]] = {}
+    raw_profiles = config.get("profiles")
+    if isinstance(raw_profiles, Mapping):
+        for tier in PROFILES:
+            tier_val = raw_profiles.get(tier)
+            if not isinstance(tier_val, Mapping):
+                continue
+            for backend in CONFIG_BACKENDS:
+                entry = tier_val.get(backend)
+                if not isinstance(entry, Mapping) or not entry.get("model"):
+                    continue
+                item = {"model": str(entry["model"])}
+                if entry.get("effort"):
+                    item["effort"] = str(entry["effort"])
+                profiles_out.setdefault(tier, {})[backend] = item
+    return {
+        "version": CONFIG_VERSION,
+        "preset": config.get("preset", "eco"),
+        "defaultBackend": config.get("defaultBackend", "auto"),
+        "respectCliDefault": bool(config.get("respectCliDefault", False)),
+        "maxProfile": config.get("maxProfile", "deep"),
+        "confirmBeforeDeep": bool(config.get("confirmBeforeDeep", True)),
+        "profiles": profiles_out,
+    }
+
+
+def _save_user_config(config_path: Path, config: Mapping[str, object]) -> None:
+    """Atomically write config JSON (temp file in same dir + os.replace, 0o600 on POSIX)."""
+    parent = config_path.parent
+    parent.mkdir(parents=True, exist_ok=True)
+    data = json.dumps(_serialize_user_config(config), ensure_ascii=False, indent=2) + "\n"
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{config_path.name}.", suffix=".tmp", dir=str(parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fp:
+            fp.write(data)
+            fp.flush()
+            os.fsync(fp.fileno())
+        if os.name != "nt":
+            os.chmod(tmp_name, 0o600)
+        os.replace(tmp_name, config_path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp_name)
+        raise
+
+
+def _parse_set_profile(raw: str) -> tuple[str, str, str, str | None]:
+    """Parse `<tier>:<backend>:<model>[:<effort>]` for --set-profile."""
+    parts = raw.split(":")
+    if len(parts) < 3:
+        raise ValueError(
+            f"--set-profile {raw!r} must look like <tier>:<backend>:<model>[:<effort>]."
+        )
+    tier = parts[0].strip().lower()
+    backend = parts[1].strip().lower()
+    rest = parts[2:]
+    effort: str | None = None
+    if len(rest) >= 2:
+        effort = rest[-1].strip().lower()
+        rest = rest[:-1]
+        if effort not in EFFORT_CHOICES:
+            raise ValueError(
+                f"--set-profile {raw!r} has invalid effort {effort!r} "
+                f"(choose from {', '.join(EFFORT_CHOICES)})."
+            )
+    model = ":".join(rest).strip()
+    if tier not in PROFILES:
+        raise ValueError(f"--set-profile {raw!r} has invalid tier {tier!r} (choose from {', '.join(PROFILES)}).")
+    if backend not in CONFIG_BACKENDS:
+        raise ValueError(f"--set-profile {raw!r} has invalid backend {backend!r} (choose from claude, codex).")
+    if not model:
+        raise ValueError(f"--set-profile {raw!r} requires a non-empty model.")
+    return (tier, backend, model, effort)
+
+
+def _config_update_requested(args: argparse.Namespace) -> bool:
+    return any(
+        bool(getattr(args, name, None))
+        for name in (
+            "preset",
+            "default_backend",
+            "max_profile",
+            "confirm_before_deep",
+            "no_confirm_before_deep",
+            "respect_cli_default",
+            "no_respect_cli_default",
+            "set_profile",
+            "clear_profile_overrides",
+            "keep_profile_overrides",
+        )
+    )
+
+
+def _apply_config_updates(
+    config: Mapping[str, object],
+    args: argparse.Namespace,
+) -> dict[str, object]:
+    """Return a copy of config with --preset/--max-profile/--set-profile/... flags applied."""
+    updated = copy.deepcopy(dict(config))
+    if not isinstance(updated.get("profiles"), dict):
+        updated["profiles"] = {}
+    preset = getattr(args, "preset", None)
+    set_profiles = getattr(args, "set_profile", None) or []
+    if preset:
+        meta = PRESET_META[preset]
+        updated["preset"] = preset
+        updated["respectCliDefault"] = bool(meta["respectCliDefault"])
+        updated["confirmBeforeDeep"] = bool(meta["confirmBeforeDeep"])
+        if not set_profiles and not getattr(args, "keep_profile_overrides", False):
+            updated["profiles"] = {}
+    if getattr(args, "default_backend", None):
+        updated["defaultBackend"] = args.default_backend
+    if getattr(args, "max_profile", None):
+        updated["maxProfile"] = args.max_profile
+    if getattr(args, "confirm_before_deep", False):
+        updated["confirmBeforeDeep"] = True
+    elif getattr(args, "no_confirm_before_deep", False):
+        updated["confirmBeforeDeep"] = False
+    if getattr(args, "respect_cli_default", False):
+        updated["respectCliDefault"] = True
+    elif getattr(args, "no_respect_cli_default", False):
+        updated["respectCliDefault"] = False
+    if getattr(args, "clear_profile_overrides", False):
+        updated["profiles"] = {}
+    for raw in set_profiles:
+        tier, backend, model, effort = _parse_set_profile(raw)
+        updated["profiles"].setdefault(tier, {})[backend] = {"model": model, "effort": effort}  # type: ignore[union-attr]
+    updated["version"] = CONFIG_VERSION
+    return updated
+
+
+def _profile_override(
+    config: Mapping[str, object],
+    tier: str,
+    backend: str,
+) -> Mapping[str, object] | None:
+    profiles = config.get("profiles")
+    if not isinstance(profiles, Mapping):
+        return None
+    tier_val = profiles.get(tier)
+    if not isinstance(tier_val, Mapping):
+        return None
+    entry = tier_val.get(backend)
+    if isinstance(entry, Mapping) and isinstance(entry.get("model"), str) and entry["model"]:
+        return entry
+    return None
+
+
+def _profile_base_model_effort(
+    backend: str,
+    profile: str | None,
+    config: Mapping[str, object],
+) -> tuple[str | None, str | None]:
+    """Resolve (model, effort) from preset + per-profile overrides, before explicit CLI flags."""
+    if profile == "cli-default":
+        return (None, None)
+    tier = profile if profile in PROFILES else "balanced"
+    override = _profile_override(config, tier, backend)
+    if override is None and bool(config.get("respectCliDefault", False)):
+        return (None, None)
+    preset = config.get("preset")
+    preset_key = preset if isinstance(preset, str) and preset in PRESET_DEFAULTS else "eco"
+    model, effort = PRESET_DEFAULTS[preset_key][tier][backend]
+    if override is not None:
+        model = str(override["model"])
+        if override.get("effort"):
+            effort = str(override["effort"])
+    return (model, effort)
+
+
+def _downgrade_unavailable_fable(
+    model: str,
+    *,
+    home: Path | None = None,
+    env: Mapping[str, str] | None = None,
+) -> str:
+    """Swap a profile's `fable` alias for the latest Opus when the local catalog lacks Fable."""
+    if model.strip().lower() != "fable":
+        return model
+    if resolve_latest_claude_model("fable", home=home, env=env) is not None:
+        return model
+    latest_opus = resolve_latest_claude_model("opus", home=home, env=env)
+    return latest_opus if latest_opus else model
+
+
 def _resolve_profile_model_effort(
     backend: str,
     profile: str | None,
@@ -1541,11 +1962,13 @@ def _resolve_profile_model_effort(
     *,
     home: Path | None = None,
     env: Mapping[str, str] | None = None,
+    config: Mapping[str, object] | None = None,
 ) -> tuple[str | None, str | None]:
-    """Resolve effective model and effort from --profile with explicit flag overrides."""
-    prof_key = profile if profile in PROFILE_DEFAULTS else "balanced"
-    prof_model, prof_effort = PROFILE_DEFAULTS[prof_key][backend]
+    """Resolve effective model and effort from preset/profile config with explicit flag overrides."""
+    active_config = config if config is not None else _default_user_config()
+    prof_model, prof_effort = _profile_base_model_effort(backend, profile, active_config)
 
+    from_profile = requested_model is None
     raw_model = requested_model if requested_model is not None else prof_model
     raw_effort = requested_effort if requested_effort is not None else prof_effort
 
@@ -1555,7 +1978,12 @@ def _resolve_profile_model_effort(
     else:
         effective_effort = raw_effort.strip()
 
+    if raw_model is None:
+        return (None, effective_effort)
+
     if backend == "claude":
+        if from_profile:
+            raw_model = _downgrade_unavailable_fable(raw_model, home=home, env=env)
         effective_model = _resolve_claude_model(raw_model, home=home, env=env)
         return (effective_model, effective_effort)
 
@@ -1577,9 +2005,9 @@ def build_claude_command(binary: Path, args: argparse.Namespace) -> list[str]:
     if not args.persist_session and not args.resume:
         cmd.append("--no-session-persistence")
 
-    profile = getattr(args, "profile", "balanced")
+    profile = getattr(args, "profile", None) or "balanced"
     model, effort = _resolve_profile_model_effort(
-        "claude", profile, args.model, args.effort
+        "claude", profile, args.model, args.effort, config=getattr(args, "user_config", None)
     )
     if model:
         cmd.extend(["--model", model])
@@ -1612,7 +2040,16 @@ def build_claude_command(binary: Path, args: argparse.Namespace) -> list[str]:
                 ]
             )
         else:
-            cmd.extend(["--restricted", "--strict-mcp-config", "--permission-mode", "plan"])
+            cmd.extend(
+                [
+                    "--restricted",
+                    "--strict-mcp-config",
+                    "--permission-mode",
+                    "plan",
+                    "--disallowedTools",
+                    READONLY_DISALLOWED_TOOLS,
+                ]
+            )
     elif args.mode == "worktree":
         worktree_name = validate_worktree_name(args.worktree_name)
         cmd.extend(["--worktree", worktree_name, "--permission-mode", "acceptEdits"])
@@ -1677,9 +2114,15 @@ def build_codex_command(
     if args.mode == "worktree":
         validate_worktree_name(args.worktree_name)
 
-    profile = getattr(args, "profile", "balanced")
+    profile = getattr(args, "profile", None) or "balanced"
     model, effort = _resolve_profile_model_effort(
-        "codex", profile, args.model, args.effort, home=home, env=env
+        "codex",
+        profile,
+        args.model,
+        args.effort,
+        home=home,
+        env=env,
+        config=getattr(args, "user_config", None),
     )
     mapped_effort = _map_codex_effort(effort)
 
@@ -1959,6 +2402,7 @@ def _format_worker_meta(
     summary: Mapping[str, object],
     *,
     effort: str | None = None,
+    capped_from: str | None = None,
 ) -> str:
     cost = _float_or_none(summary.get("total_cost_usd"))
     cost_str = f"{cost:.4f}" if cost is not None else "n/a"
@@ -1984,11 +2428,12 @@ def _format_worker_meta(
     turns_str = str(turns) if turns is not None else "n/a"
     tool_calls = _int_or_none(summary.get("tool_calls"))
     tools_part = f" tools={tool_calls}" if tool_calls is not None else ""
+    capped_part = f" capped_from={capped_from}" if capped_from else ""
     return (
         f"[cli-worker] backend={backend} ok={ok} mode={mode} model={model} "
         f"effort={effort or 'default'} duration={duration_str} turns={turns_str} "
         f"cost_usd={cost_str} {tokens_str}{tools_part} "
-        f"session={summary.get('session_id')}"
+        f"session={summary.get('session_id')}{capped_part}"
     )
 
 
@@ -2354,6 +2799,82 @@ def _default_backend(env: Mapping[str, str] | None = None) -> str:
     return "auto"
 
 
+def _resolve_run_settings(
+    args: argparse.Namespace,
+    config: Mapping[str, object],
+    env: Mapping[str, str] | None = None,
+) -> dict[str, object]:
+    """Apply flag > env > config > built-in precedence for backend, profile, and maxProfile."""
+    active_env = os.environ if env is None else env
+
+    env_backend = active_env.get("CLI_OFFLOAD_BACKEND", "").strip().lower()
+    config_backend = config.get("defaultBackend")
+    if getattr(args, "backend", None):
+        backend = str(args.backend)
+    elif env_backend in BACKENDS:
+        backend = env_backend
+    elif isinstance(config_backend, str) and config_backend in BACKENDS:
+        backend = config_backend
+    else:
+        backend = "auto"
+
+    env_profile = active_env.get("CLI_OFFLOAD_PROFILE", "").strip().lower()
+    if getattr(args, "profile", None):
+        requested_profile = str(args.profile)
+    elif env_profile in REQUESTABLE_PROFILES:
+        requested_profile = env_profile
+    else:
+        requested_profile = "balanced"
+
+    env_max = active_env.get("CLI_OFFLOAD_MAX_PROFILE", "").strip().lower()
+    config_max = config.get("maxProfile")
+    if env_max in PROFILES:
+        max_profile = env_max
+    elif isinstance(config_max, str) and config_max in PROFILES:
+        max_profile = config_max
+    else:
+        max_profile = "deep"
+
+    effective_profile, capped_from = _cap_profile(requested_profile, max_profile)
+    return {
+        "backend": backend,
+        "requestedProfile": requested_profile,
+        "profile": effective_profile,
+        "maxProfile": max_profile,
+        "cappedFrom": capped_from,
+    }
+
+
+def _env_overrides(env: Mapping[str, str] | None = None) -> dict[str, str]:
+    active_env = os.environ if env is None else env
+    overrides: dict[str, str] = {}
+    for name in CONFIG_ENV_VARS:
+        value = active_env.get(name, "").strip()
+        if value:
+            overrides[name] = value
+    return overrides
+
+
+def _config_summary(
+    config: Mapping[str, object],
+    warning: str | None,
+    env: Mapping[str, str] | None = None,
+) -> dict[str, object]:
+    serialized = _serialize_user_config(config)
+    return {
+        "version": serialized["version"],
+        "preset": serialized["preset"],
+        "defaultBackend": serialized["defaultBackend"],
+        "maxProfile": serialized["maxProfile"],
+        "confirmBeforeDeep": serialized["confirmBeforeDeep"],
+        "respectCliDefault": serialized["respectCliDefault"],
+        "hasProfileOverrides": bool(serialized["profiles"]),
+        "profileOverrides": serialized["profiles"],
+        "warning": warning,
+        "envOverrides": _env_overrides(env),
+    }
+
+
 def _load_prompt(args: argparse.Namespace) -> str:
     if args.prompt is not None:
         return args.prompt
@@ -2371,11 +2892,94 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--backend",
         choices=BACKENDS,
-        default=_default_backend(),
-        help="Target CLI backend (auto, claude, or codex; default from CLI_OFFLOAD_BACKEND or auto).",
+        default=None,
+        help=(
+            "Target CLI backend (auto, claude, or codex). Precedence: this flag > "
+            "CLI_OFFLOAD_BACKEND > config defaultBackend > auto."
+        ),
     )
     parser.add_argument(
-        "--check", action="store_true", help="Check binary and auth readiness."
+        "--check", action="store_true", help="Check binary, auth readiness, and model config status."
+    )
+    config_cmd = parser.add_mutually_exclusive_group()
+    config_cmd.add_argument(
+        "--show-config",
+        action="store_true",
+        help="Print the active model config, env overrides, and resolved tiers (zero quota).",
+    )
+    config_cmd.add_argument(
+        "--set-config",
+        action="store_true",
+        help="Create/update the personal config file atomically with the given config flags.",
+    )
+    config_cmd.add_argument(
+        "--reset-config",
+        action="store_true",
+        help="Delete the personal config file (restores the unconfigured built-in eco default).",
+    )
+    parser.add_argument(
+        "--config-file",
+        help="Override personal config path (default: CLI_OFFLOAD_CONFIG_FILE or ~/.config/cli-offload/config.json).",
+    )
+    parser.add_argument(
+        "--preset",
+        choices=PRESETS,
+        default=None,
+        help=(
+            "Model preset: eco (built-in default), cli-default (defer to CLI settings), or burn. "
+            "Persisted with --set-config; otherwise applies to this run only."
+        ),
+    )
+    parser.add_argument(
+        "--default-backend",
+        choices=BACKENDS,
+        default=None,
+        help="Config defaultBackend (used when --backend and CLI_OFFLOAD_BACKEND are unset).",
+    )
+    parser.add_argument(
+        "--max-profile",
+        choices=PROFILES,
+        default=None,
+        help="Config maxProfile cap; higher --profile requests are clamped down to it.",
+    )
+    confirm_group = parser.add_mutually_exclusive_group()
+    confirm_group.add_argument(
+        "--confirm-before-deep",
+        action="store_true",
+        help="Config flag: orchestrator asks once before deep/cross-review dispatch.",
+    )
+    confirm_group.add_argument(
+        "--no-confirm-before-deep",
+        action="store_true",
+        help="Config flag: dispatch deep/cross-review without asking.",
+    )
+    respect_group = parser.add_mutually_exclusive_group()
+    respect_group.add_argument(
+        "--respect-cli-default",
+        action="store_true",
+        help="Config flag: omit model/effort flags unless a per-profile override exists.",
+    )
+    respect_group.add_argument(
+        "--no-respect-cli-default",
+        action="store_true",
+        help="Config flag: use preset model tiers instead of the CLI's own defaults.",
+    )
+    parser.add_argument(
+        "--set-profile",
+        action="append",
+        default=None,
+        metavar="TIER:BACKEND:MODEL[:EFFORT]",
+        help="Per-profile model override, e.g. deep:claude:opus:high (repeatable).",
+    )
+    parser.add_argument(
+        "--clear-profile-overrides",
+        action="store_true",
+        help="Drop all per-profile overrides before applying --set-profile.",
+    )
+    parser.add_argument(
+        "--keep-profile-overrides",
+        action="store_true",
+        help="Keep existing per-profile overrides when switching --preset.",
     )
     parser.add_argument(
         "--print-login-cmd",
@@ -2457,9 +3061,12 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--profile",
-        choices=PROFILES,
-        default="balanced",
-        help="Model/effort tier preset: fast, balanced (default), or deep.",
+        choices=REQUESTABLE_PROFILES,
+        default=None,
+        help=(
+            "Model/effort tier: fast, balanced, deep, or cli-default (omit model/effort flags). "
+            "Precedence: this flag > CLI_OFFLOAD_PROFILE > balanced; capped by maxProfile."
+        ),
     )
     parser.add_argument(
         "--model",
@@ -2569,13 +3176,31 @@ def _handle_check(
     args: argparse.Namespace,
     claude_bin: Path | None,
     codex_bin: Path | None,
+    *,
+    config_path: Path | None = None,
+    configured: bool = False,
+    config: Mapping[str, object] | None = None,
+    config_warning: str | None = None,
+    settings: Mapping[str, object] | None = None,
 ) -> int:
     timeout = min(args.timeout, 30)
+    active_config = config if config is not None else _default_user_config()
+    active_settings = settings if settings is not None else _resolve_run_settings(args, active_config)
+    requested_backend = str(active_settings["backend"])
+    profile_kwargs = {
+        "config": active_config,
+        "default_profile": str(active_settings["requestedProfile"]),
+        "max_profile": str(active_settings["maxProfile"]),
+    }
     backends_report: dict[str, dict] = {}
-    if args.backend in ("auto", "claude"):
-        backends_report["claude"] = check_claude_readiness(claude_bin, timeout=timeout)
-    if args.backend in ("auto", "codex"):
-        backends_report["codex"] = check_codex_readiness(codex_bin, timeout=timeout)
+    if requested_backend in ("auto", "claude"):
+        backends_report["claude"] = check_claude_readiness(
+            claude_bin, timeout=timeout, **profile_kwargs  # type: ignore[arg-type]
+        )
+    if requested_backend in ("auto", "codex"):
+        backends_report["codex"] = check_codex_readiness(
+            codex_bin, timeout=timeout, **profile_kwargs  # type: ignore[arg-type]
+        )
 
     selected: str | None = None
     for candidate in ("claude", "codex"):
@@ -2585,13 +3210,158 @@ def _handle_check(
 
     payload = {
         "ok": selected is not None,
-        "requestedBackend": args.backend,
+        "requestedBackend": requested_backend,
         "defaultBackend": "claude",
         "selectedBackend": selected,
+        "configFile": str(config_path) if config_path is not None else None,
+        "configConfigured": configured,
+        "config": _config_summary(active_config, config_warning),
+        "profileSelection": {
+            "requestedProfile": active_settings["requestedProfile"],
+            "profile": active_settings["profile"],
+            "maxProfile": active_settings["maxProfile"],
+            "cappedFrom": active_settings["cappedFrom"],
+        },
         "backends": backends_report,
     }
     print(json.dumps(payload, ensure_ascii=False, indent=2))
     return 0 if payload["ok"] else 1
+
+
+def _build_config_report(
+    config_path: Path,
+    configured: bool,
+    config: Mapping[str, object],
+    warning: str | None,
+    settings: Mapping[str, object],
+) -> dict[str, object]:
+    max_profile = str(settings["maxProfile"])
+    return {
+        "ok": True,
+        "configFile": str(config_path),
+        "configConfigured": configured,
+        "config": _config_summary(config, warning),
+        "effective": {
+            "backend": settings["backend"],
+            "requestedProfile": settings["requestedProfile"],
+            "profile": settings["profile"],
+            "maxProfile": max_profile,
+            "cappedFrom": settings["cappedFrom"],
+        },
+        "profiles": {
+            backend: _resolve_backend_profiles(backend, config=config, max_profile=max_profile)
+            for backend in CONFIG_BACKENDS
+        },
+    }
+
+
+def _print_config_report(report: Mapping[str, object], fmt: str, *, header: str) -> None:
+    if fmt == "json":
+        print(json.dumps(dict(report), ensure_ascii=False, indent=2))
+        return
+    cfg = report["config"]
+    eff = report["effective"]
+    profiles = report["profiles"]
+    assert isinstance(cfg, Mapping) and isinstance(eff, Mapping) and isinstance(profiles, Mapping)
+    print(f"{header} | file={report['configFile']} configured={report['configConfigured']}")
+    overrides = cfg.get("profileOverrides")
+    override_count = sum(len(v) for v in overrides.values()) if isinstance(overrides, Mapping) else 0
+    print(
+        f"preset={cfg['preset']} defaultBackend={cfg['defaultBackend']} maxProfile={cfg['maxProfile']} "
+        f"confirmBeforeDeep={cfg['confirmBeforeDeep']} respectCliDefault={cfg['respectCliDefault']} "
+        f"profileOverrides={override_count}"
+    )
+    capped = f" capped_from={eff['cappedFrom']}" if eff.get("cappedFrom") else ""
+    print(
+        f"effective backend={eff['backend']} profile={eff['profile']} "
+        f"(requested={eff['requestedProfile']}) maxProfile={eff['maxProfile']}{capped}"
+    )
+    env_overrides = cfg.get("envOverrides")
+    if isinstance(env_overrides, Mapping) and env_overrides:
+        print("env overrides: " + " ".join(f"{k}={v}" for k, v in env_overrides.items()))
+    else:
+        print("env overrides: none")
+    if cfg.get("warning"):
+        print(f"warning: {cfg['warning']}")
+    for backend in CONFIG_BACKENDS:
+        tiers = profiles.get(backend)
+        if not isinstance(tiers, Mapping):
+            continue
+        parts = []
+        for tier in PROFILES:
+            entry = tiers.get(tier)
+            if not isinstance(entry, Mapping):
+                continue
+            capped_to = f"->{entry['cappedTo']}" if entry.get("cappedTo") else ""
+            parts.append(f"{tier}{capped_to}={entry['model']}@{entry['effort']}")
+        print(f"  {backend}: " + " ".join(parts))
+
+
+def _handle_show_config(
+    args: argparse.Namespace,
+    config_path: Path,
+    configured: bool,
+    config: Mapping[str, object],
+    warning: str | None,
+    settings: Mapping[str, object],
+) -> int:
+    report = _build_config_report(config_path, configured, config, warning, settings)
+    _print_config_report(report, args.format, header="CLI Offload config")
+    return 0
+
+
+def _handle_set_config(
+    args: argparse.Namespace,
+    config_path: Path,
+    config: Mapping[str, object],
+) -> int:
+    try:
+        _save_user_config(config_path, config)
+    except OSError as exc:
+        msg = f"Could not write config file {config_path}: {exc}"
+        if args.format == "json":
+            print(json.dumps({"ok": False, "configFile": str(config_path), "error": msg}, ensure_ascii=False))
+        else:
+            print(f"Error: {msg}", file=sys.stderr)
+        return 1
+    saved, configured, warning = _load_user_config(config_path)
+    settings = _resolve_run_settings(args, saved)
+    report = _build_config_report(config_path, configured, saved, warning, settings)
+    report["updated"] = True
+    _print_config_report(report, args.format, header="CLI Offload config saved")
+    return 0
+
+
+def _handle_reset_config(args: argparse.Namespace, config_path: Path) -> int:
+    removed = False
+    try:
+        if config_path.is_file() or config_path.is_symlink():
+            config_path.unlink()
+            removed = True
+    except OSError as exc:
+        msg = f"Could not remove config file {config_path}: {exc}"
+        if args.format == "json":
+            print(json.dumps({"ok": False, "configFile": str(config_path), "error": msg}, ensure_ascii=False))
+        else:
+            print(f"Error: {msg}", file=sys.stderr)
+        return 1
+    if args.format == "json":
+        print(
+            json.dumps(
+                {
+                    "ok": True,
+                    "configFile": str(config_path),
+                    "removed": removed,
+                    "configConfigured": False,
+                },
+                ensure_ascii=False,
+            )
+        )
+    elif removed:
+        print(f"Removed CLI Offload config: {config_path} (built-in eco defaults now apply).")
+    else:
+        print(f"No CLI Offload config at {config_path}; built-in eco defaults already apply.")
+    return 0
 
 
 def _handle_print_login_cmd(
@@ -2931,9 +3701,10 @@ def _handle_smoke_test(
             max_turns=2,
             max_tool_calls=None,
             timeout=probe_timeout,
+            user_config=getattr(args, "user_config", None),
         )
         eff_model, eff_effort = _resolve_profile_model_effort(
-            backend, "fast", args.model, args.effort
+            backend, "fast", args.model, args.effort, config=getattr(args, "user_config", None)
         )
         try:
             with _backend_lock(backend, lock_timeout=float(probe_timeout), lock_dir=lock_dir):
@@ -3001,9 +3772,10 @@ def _build_history_record(
     ok: bool,
     exit_code: int,
     summary: Mapping[str, object],
+    capped_from: str | None = None,
 ) -> dict[str, object]:
     cwd_name = Path(args.cwd).name if args.cwd else Path.cwd().name
-    return {
+    record: dict[str, object] = {
         "ts": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "backend": backend,
         "mode": args.mode,
@@ -3020,6 +3792,9 @@ def _build_history_record(
         "cwd_name": cwd_name,
         "session_id": summary.get("session_id"),
     }
+    if capped_from:
+        record["capped_from"] = capped_from
+    return record
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -3039,11 +3814,45 @@ def main(argv: list[str] | None = None) -> int:
     if args.cleanup_worktree is not None:
         return _handle_cleanup_worktree(args)
 
+    config_path = _resolve_config_path(args.config_file)
+    if args.reset_config:
+        return _handle_reset_config(args, config_path)
+
+    user_config, config_configured, config_warning = _load_user_config(config_path)
+    if args.set_config or _config_update_requested(args):
+        try:
+            user_config = _apply_config_updates(user_config, args)
+        except ValueError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 2
+    if args.set_config:
+        return _handle_set_config(args, config_path, user_config)
+
+    settings = _resolve_run_settings(args, user_config)
+    if args.show_config:
+        return _handle_show_config(
+            args, config_path, config_configured, user_config, config_warning, settings
+        )
+
+    args.backend = settings["backend"]
+    args.profile = settings["profile"]
+    args.user_config = user_config
+    capped_from = settings["cappedFrom"] if isinstance(settings["cappedFrom"], str) else None
+
     claude_bin = discover_claude_binary(args.claude_bin)
     codex_bin = discover_codex_binary(args.codex_bin)
 
     if args.check:
-        return _handle_check(args, claude_bin, codex_bin)
+        return _handle_check(
+            args,
+            claude_bin,
+            codex_bin,
+            config_path=config_path,
+            configured=config_configured,
+            config=user_config,
+            config_warning=config_warning,
+            settings=settings,
+        )
 
     if args.print_login_cmd:
         return _handle_print_login_cmd(args, claude_bin, codex_bin)
@@ -3076,7 +3885,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     resolved_model, effective_effort = _resolve_profile_model_effort(
-        backend, args.profile, args.model, args.effort
+        backend, args.profile, args.model, args.effort, config=user_config
     )
     reported_model = _format_display_model(resolved_model)
 
@@ -3170,6 +3979,7 @@ def main(argv: list[str] | None = None) -> int:
                     ok=False,
                     exit_code=125,
                     summary=partial_summary,
+                    capped_from=capped_from,
                 ),
             )
         if args.format == "json":
@@ -3221,6 +4031,7 @@ def main(argv: list[str] | None = None) -> int:
                     ok=False,
                     exit_code=124,
                     summary={"duration_ms": elapsed_ms},
+                    capped_from=capped_from,
                 ),
             )
         if args.format == "json":
@@ -3284,6 +4095,7 @@ def main(argv: list[str] | None = None) -> int:
                 ok=ok,
                 exit_code=exit_code,
                 summary=summary,
+                capped_from=capped_from,
             ),
         )
 
@@ -3306,6 +4118,8 @@ def main(argv: list[str] | None = None) -> int:
             "usage": summary["usage"],
             "stderr": stderr_text,
         }
+        if capped_from:
+            payload["capped_from"] = capped_from
         if worktree_info is not None:
             payload["worktree"] = worktree_info
         print(json.dumps(payload, ensure_ascii=False))
@@ -3329,6 +4143,7 @@ def main(argv: list[str] | None = None) -> int:
             reported_model,
             summary,
             effort=effective_effort,
+            capped_from=capped_from,
         )
         print(meta, file=sys.stderr)
         if not ok and stderr_text and summary["result"]:

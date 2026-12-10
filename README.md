@@ -158,6 +158,8 @@ bash ~/.agents/plugins/mount.sh
 
 ### 第三方模型協作（CLI Offload）
 
+> 兩段式派工矩陣（`L0–L4 × Profile`）與模型、額度設定操作指南請見 [`skills/cli-offload/README.md`](skills/cli-offload/README.md)。
+
 | 關鍵字 | 觸發方式 | 用途 |
 | --- | --- | --- |
 | [`cli-worker`](skills/cli-offload/cli-worker/SKILL.md) | 可自動選用 | 將大型實作（≥4 檔或 ≥300 行）、大專案掃描與獨立情境審查分流給本機 Claude CLI 或 Codex CLI，由 Gemini 負責規劃、介面契約與最終驗收。 |
