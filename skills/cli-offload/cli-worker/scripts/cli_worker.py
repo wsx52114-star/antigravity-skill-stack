@@ -508,6 +508,34 @@ class MaxTurnsExceededError(RuntimeError):
         self.stderr = stderr
 
 
+class WorkerTimeoutError(subprocess.TimeoutExpired):
+    """TimeoutExpired enriched with live stream state for diagnostics and partial telemetry."""
+
+    def __init__(
+        self,
+        cmd: list[str],
+        timeout: float,
+        *,
+        output: str = "",
+        stderr: str = "",
+        stream_turns: int = 0,
+        tool_calls: int = 0,
+        last_tool: str | None = None,
+        phase: str = "starting",
+        stream_chars: int = 0,
+        idle_s: int = 0,
+        session_id: str | None = None,
+    ) -> None:
+        super().__init__(cmd, timeout, output=output, stderr=stderr)
+        self.stream_turns = stream_turns
+        self.tool_calls = tool_calls
+        self.last_tool = last_tool
+        self.phase = phase
+        self.stream_chars = stream_chars
+        self.idle_s = idle_s
+        self.session_id = session_id
+
+
 def _windows_taskkill_path() -> str:
     system_root = os.environ.get("SystemRoot") or os.environ.get("WINDIR") or r"C:\Windows"
     return str(PureWindowsPath(system_root) / "System32" / "taskkill.exe")
@@ -638,6 +666,7 @@ def _run_stream(
     open_streams = 2
     started = time.monotonic()
     last_heartbeat = started
+    last_event_at = started
     deadline = started + timeout if timeout > 0 else None
     exited_at: float | None = None
     stream_turns = 0
@@ -647,10 +676,30 @@ def _run_stream(
     seen_claude_msg_ids: set[str] = set()
     seen_codex_tool_ids: set[str] = set()
     last_tool: str | None = None
+    streaming_tool_name: str | None = None
+    phase = "starting"
+    stream_chars = 0
+    stream_session_id: str | None = None
     limit_triggered = False
     limit_message: str | None = None
     limit_value: int | None = None
     descendants_killed = False
+
+    def _timeout_error() -> WorkerTimeoutError:
+        idle_s = int(max(0.0, time.monotonic() - last_event_at))
+        return WorkerTimeoutError(
+            cmd,
+            timeout,
+            output="".join(stdout_lines),
+            stderr="".join(stderr_lines),
+            stream_turns=stream_turns,
+            tool_calls=tool_calls,
+            last_tool=last_tool,
+            phase=phase,
+            stream_chars=stream_chars,
+            idle_s=idle_s,
+            session_id=stream_session_id,
+        )
 
     def _drain_pending() -> None:
         while True:
@@ -693,25 +742,27 @@ def _run_stream(
                 out_thread.join(timeout=0.2)
                 err_thread.join(timeout=0.2)
                 _drain_pending()
-                raise subprocess.TimeoutExpired(
-                    cmd,
-                    timeout,
-                    output="".join(stdout_lines),
-                    stderr="".join(stderr_lines),
-                )
+                raise _timeout_error()
 
             if progress_interval > 0 and (now - last_heartbeat) >= progress_interval:
                 elapsed = int(now - started)
+                idle_s = int(max(0.0, now - last_event_at))
                 print(
                     f"[cli-worker] progress backend={backend} elapsed={elapsed}s "
-                    f"turns={stream_turns} tools={tool_calls} last_tool={last_tool or '-'}",
+                    f"turns={stream_turns} tools={tool_calls} last_tool={last_tool or '-'} "
+                    f"phase={phase} stream_chars={stream_chars} idle={idle_s}s",
                     file=sys.stderr,
                     flush=True,
                 )
                 last_heartbeat = now
 
+            poll_timeout = (
+                min(0.2, max(0.01, progress_interval / 2.0))
+                if progress_interval > 0
+                else 0.2
+            )
             try:
-                kind, payload = event_q.get(timeout=0.2)
+                kind, payload = event_q.get(timeout=poll_timeout)
             except queue.Empty:
                 continue
 
@@ -722,20 +773,120 @@ def _run_stream(
                 stderr_lines.append(payload)
                 continue
 
-            stdout_lines.append(payload)
             stripped = payload.strip()
+            if stripped:
+                last_event_at = time.monotonic()
             if not stripped.startswith("{"):
+                stdout_lines.append(payload)
                 continue
             try:
                 event = json.loads(stripped)
             except json.JSONDecodeError:
+                stdout_lines.append(payload)
                 continue
             if not isinstance(event, dict):
+                stdout_lines.append(payload)
                 continue
 
             event_type = event.get("type")
+            is_claude_subagent = backend == "claude" and bool(event.get("parent_tool_use_id"))
+            if event_type != "stream_event":
+                stdout_lines.append(payload)
+            if stream_session_id is None and not is_claude_subagent:
+                sid = event.get("session_id") or event.get("thread_id")
+                if isinstance(sid, str) and sid.strip():
+                    stream_session_id = sid.strip()
+
             if backend == "claude":
-                if event_type == "assistant":
+                if is_claude_subagent:
+                    continue
+                if event_type == "system":
+                    subtype = event.get("subtype")
+                    if subtype == "init":
+                        phase = "init"
+                    elif subtype == "status":
+                        status_val = event.get("status")
+                        phase = (
+                            status_val.strip()
+                            if isinstance(status_val, str) and status_val.strip()
+                            else "status"
+                        )
+                elif event_type == "stream_event":
+                    ev = event.get("event")
+                    if isinstance(ev, dict):
+                        ev_type = ev.get("type")
+                        if ev_type == "message_start":
+                            msg = ev.get("message")
+                            msg_id = msg.get("id") if isinstance(msg, dict) else None
+                            if (
+                                isinstance(msg_id, str)
+                                and msg_id
+                                and msg_id not in seen_claude_msg_ids
+                            ):
+                                stream_turns += 1
+                                seen_claude_msg_ids.add(msg_id)
+                                if (
+                                    max_turns is not None
+                                    and max_turns > 0
+                                    and stream_turns > max_turns
+                                ):
+                                    limit_triggered = True
+                                    limit_value = max_turns
+                                    limit_message = (
+                                        f"{backend} CLI stopped after exceeding --max-turns={max_turns}."
+                                    )
+                            phase = "model_turn"
+                            stream_chars = 0
+                            streaming_tool_name = None
+                        elif ev_type == "content_block_start":
+                            cb = ev.get("content_block")
+                            stream_chars = 0
+                            if isinstance(cb, dict):
+                                cb_type = cb.get("type")
+                                if cb_type in ("thinking", "redacted_thinking"):
+                                    phase = "thinking"
+                                elif cb_type == "text":
+                                    phase = "text"
+                                elif cb_type == "tool_use":
+                                    cb_name = cb.get("name")
+                                    streaming_tool_name = (
+                                        cb_name if isinstance(cb_name, str) and cb_name else "tool"
+                                    )
+                                    phase = f"tool_input:{streaming_tool_name}"
+                                elif isinstance(cb_type, str) and cb_type:
+                                    phase = cb_type
+                        elif ev_type == "content_block_delta":
+                            delta = ev.get("delta")
+                            if isinstance(delta, dict):
+                                d_type = delta.get("type")
+                                if d_type == "thinking_delta":
+                                    chunk = delta.get("thinking")
+                                    if isinstance(chunk, str):
+                                        stream_chars += len(chunk)
+                                    phase = "thinking"
+                                elif d_type == "text_delta":
+                                    chunk = delta.get("text")
+                                    if isinstance(chunk, str):
+                                        stream_chars += len(chunk)
+                                    phase = "text"
+                                elif d_type == "input_json_delta":
+                                    chunk = delta.get("partial_json")
+                                    if isinstance(chunk, str):
+                                        stream_chars += len(chunk)
+                                elif d_type == "signature_delta":
+                                    chunk = delta.get("signature")
+                                    if isinstance(chunk, str):
+                                        stream_chars += len(chunk)
+                        elif ev_type == "message_delta":
+                            delta = ev.get("delta")
+                            stop_reason = (
+                                delta.get("stop_reason") if isinstance(delta, dict) else None
+                            )
+                            if stop_reason == "tool_use":
+                                phase = f"running:{streaming_tool_name or last_tool or 'tool'}"
+                            elif stop_reason == "end_turn":
+                                phase = "finishing"
+                elif event_type == "assistant":
                     msg = event.get("message")
                     msg_id = msg.get("id") if isinstance(msg, dict) else None
                     if not isinstance(msg_id, str) or not msg_id or msg_id not in seen_claude_msg_ids:
@@ -744,14 +895,25 @@ def _run_stream(
                             seen_claude_msg_ids.add(msg_id)
                     content = msg.get("content") if isinstance(msg, dict) else None
                     turn_tools: list[str] = []
+                    last_block_type: str | None = None
                     if isinstance(content, list):
                         for block in content:
-                            if isinstance(block, dict) and block.get("type") == "tool_use":
-                                name = block.get("name")
-                                turn_tools.append(name if isinstance(name, str) and name else "tool")
+                            if isinstance(block, dict):
+                                btype = block.get("type")
+                                if isinstance(btype, str) and btype:
+                                    last_block_type = btype
+                                if btype == "tool_use":
+                                    name = block.get("name")
+                                    turn_tools.append(name if isinstance(name, str) and name else "tool")
                     if turn_tools:
                         tool_calls += len(turn_tools)
                         last_tool = turn_tools[-1]
+                        phase = f"running:{last_tool}"
+                        stream_chars = 0
+                    elif last_block_type in ("thinking", "redacted_thinking"):
+                        phase = "thinking"
+                    elif last_block_type == "text":
+                        phase = "text"
                     if max_tool_calls is not None and max_tool_calls > 0 and tool_calls > max_tool_calls:
                         limit_triggered = True
                         limit_value = max_tool_calls
@@ -761,9 +923,21 @@ def _run_stream(
                             limit_triggered = True
                             limit_value = max_turns
                             limit_message = f"{backend} CLI stopped after exceeding --max-turns={max_turns}."
+                elif event_type == "user":
+                    phase = "waiting_model"
+                    stream_chars = 0
+                    streaming_tool_name = None
+                elif event_type == "result":
+                    phase = "done"
             else:
-                if event_type == "turn.completed":
+                if event_type == "thread.started":
+                    phase = "init"
+                elif event_type == "turn.started":
+                    phase = "thinking"
+                    stream_chars = 0
+                elif event_type == "turn.completed":
                     stream_turns += 1
+                    phase = "done"
                     if max_turns is not None and max_turns > 0 and stream_turns > max_turns:
                         limit_triggered = True
                         limit_value = max_turns
@@ -772,6 +946,11 @@ def _run_stream(
                     item = event.get("item")
                     if isinstance(item, dict) and item.get("type") in CODEX_TOOL_ITEM_TYPES:
                         last_tool = str(item.get("type"))
+                        if event_type == "item.started":
+                            phase = f"running:{last_tool}"
+                            stream_chars = 0
+                        else:
+                            phase = "waiting_model"
                         item_id = item.get("id")
                         if isinstance(item_id, str) and item_id:
                             if item_id not in seen_codex_tool_ids:
@@ -804,6 +983,15 @@ def _run_stream(
                                     f"{backend} CLI stopped after exceeding --max-turns={max_turns} "
                                     f"(codex tool-step safety cap={codex_tool_cap})."
                                 )
+                    elif isinstance(item, dict):
+                        itype = item.get("type")
+                        if itype == "reasoning":
+                            phase = "thinking"
+                        elif itype in ("agent_message", "message"):
+                            phase = "text"
+                        text_val = item.get("text")
+                        if isinstance(text_val, str):
+                            stream_chars = len(text_val)
 
             if limit_triggered:
                 _terminate_process(proc, force_tree=True)
@@ -842,12 +1030,7 @@ def _run_stream(
             _terminate_process(proc, force_tree=True)
             descendants_killed = True
             _drain_pending()
-            raise subprocess.TimeoutExpired(
-                cmd,
-                timeout,
-                output="".join(stdout_lines),
-                stderr="".join(stderr_lines),
-            )
+            raise _timeout_error()
     finally:
         for signum, prev in prev_handlers.items():
             try:
@@ -1999,6 +2182,7 @@ def build_claude_command(binary: Path, args: argparse.Namespace) -> list[str]:
         "--output-format",
         "stream-json",
         "--verbose",
+        "--include-partial-messages",
         "--permission-prompts",
         "none",
     ]
@@ -2205,8 +2389,13 @@ def _float_or_none(value: object) -> float | None:
 def parse_claude_json(raw_stdout: str) -> dict:
     """Parse Claude --output-format stream-json NDJSON or single JSON output."""
     parsed: dict | None = None
+    has_result_event = False
     tool_calls = 0
     resolved_model: str | None = None
+    fallback_session_id: str | None = None
+    seen_msg_ids: set[str] = set()
+    fallback_turns = 0
+    last_usage: dict | None = None
 
     for line in _split_ndjson_lines(raw_stdout):
         stripped = line.strip()
@@ -2219,23 +2408,40 @@ def parse_claude_json(raw_stdout: str) -> dict:
         if not isinstance(event, dict):
             continue
         event_type = event.get("type")
+        if event_type == "stream_event":
+            continue
+        if fallback_session_id is None:
+            sid = event.get("session_id")
+            if isinstance(sid, str) and sid.strip():
+                fallback_session_id = sid.strip()
         if event_type == "system" and event.get("subtype") == "init":
             init_model = event.get("model")
             if isinstance(init_model, str) and init_model.strip():
                 resolved_model = init_model.strip()
         elif event_type == "assistant":
+            is_subagent = bool(event.get("parent_tool_use_id"))
             msg = event.get("message")
-            if resolved_model is None and isinstance(msg, dict):
-                msg_model = msg.get("model")
-                if isinstance(msg_model, str) and msg_model.strip():
-                    resolved_model = msg_model.strip()
+            if isinstance(msg, dict):
+                if not is_subagent:
+                    msg_id = msg.get("id")
+                    if not isinstance(msg_id, str) or not msg_id or msg_id not in seen_msg_ids:
+                        fallback_turns += 1
+                        if isinstance(msg_id, str) and msg_id:
+                            seen_msg_ids.add(msg_id)
+                if resolved_model is None:
+                    msg_model = msg.get("model")
+                    if isinstance(msg_model, str) and msg_model.strip():
+                        resolved_model = msg_model.strip()
+                if not is_subagent and isinstance(msg.get("usage"), dict):
+                    last_usage = msg["usage"]
             content = msg.get("content") if isinstance(msg, dict) else None
-            if isinstance(content, list):
+            if not is_subagent and isinstance(content, list):
                 for block in content:
                     if isinstance(block, dict) and block.get("type") == "tool_use":
                         tool_calls += 1
         elif event_type == "result":
             parsed = event
+            has_result_event = True
 
     if parsed is None:
         parsed = _extract_json_object(raw_stdout)
@@ -2244,9 +2450,9 @@ def parse_claude_json(raw_stdout: str) -> dict:
         return {
             "result": raw_stdout.strip(),
             "is_error": False,
-            "session_id": None,
+            "session_id": fallback_session_id,
             "duration_ms": None,
-            "num_turns": None,
+            "num_turns": fallback_turns or None,
             "total_cost_usd": None,
             "usage": None,
             "tool_calls": tool_calls,
@@ -2259,6 +2465,8 @@ def parse_claude_json(raw_stdout: str) -> dict:
                 resolved_model = model_key.strip()
                 break
     raw_usage = parsed.get("usage")
+    if not isinstance(raw_usage, dict) and not has_result_event:
+        raw_usage = last_usage
     usage: dict[str, int | None] | None = None
     if isinstance(raw_usage, dict):
         in_tok = _int_or_none(raw_usage.get("input_tokens"))
@@ -2272,12 +2480,15 @@ def parse_claude_json(raw_stdout: str) -> dict:
                 "cache_creation_tokens": cache_write,
                 "output_tokens": out_tok,
             }
+    num_turns = parsed.get("num_turns")
+    if num_turns is None and fallback_turns > 0:
+        num_turns = fallback_turns
     return {
         "result": parsed.get("result") if isinstance(parsed.get("result"), str) else "",
         "is_error": bool(parsed.get("is_error", False)),
-        "session_id": parsed.get("session_id"),
+        "session_id": parsed.get("session_id") or fallback_session_id,
         "duration_ms": parsed.get("duration_ms"),
-        "num_turns": parsed.get("num_turns"),
+        "num_turns": num_turns,
         "total_cost_usd": _float_or_none(parsed.get("total_cost_usd")),
         "usage": usage,
         "tool_calls": tool_calls,
@@ -3120,8 +3331,8 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--timeout",
         type=int,
-        default=300,
-        help="Command timeout in seconds (default: 300).",
+        default=600,
+        help="Command timeout in seconds (default: 600).",
     )
     parser.add_argument(
         "--lock-dir",
@@ -4015,11 +4226,69 @@ def main(argv: list[str] | None = None) -> int:
             if run_started_at is not None
             else None
         )
-        msg = (
-            str(exc)
-            if isinstance(exc, TimeoutError)
-            else f"{backend} CLI timed out after {args.timeout}s."
-        )
+        partial_summary: dict[str, object] = {
+            "duration_ms": elapsed_ms,
+            "session_id": None,
+            "num_turns": None,
+            "tool_calls": None,
+            "total_cost_usd": None,
+            "usage": None,
+        }
+        last_state: dict[str, object] | None = None
+        if isinstance(exc, TimeoutError):
+            msg = str(exc)
+        else:
+            raw_out = exc.output if isinstance(exc.output, str) else ""
+            if raw_out:
+                try:
+                    parsed_partial = (
+                        parse_claude_json(raw_out)
+                        if backend == "claude"
+                        else parse_codex_output(raw_out)
+                    )
+                    if isinstance(parsed_partial, dict):
+                        partial_summary.update(parsed_partial)
+                except Exception:
+                    pass
+                partial_summary["duration_ms"] = elapsed_ms
+            if isinstance(exc, WorkerTimeoutError):
+                existing_turns = _int_or_none(partial_summary.get("num_turns"))
+                if (existing_turns is None or existing_turns < exc.stream_turns) and exc.stream_turns > 0:
+                    partial_summary["num_turns"] = exc.stream_turns
+                existing_tools = _int_or_none(partial_summary.get("tool_calls"))
+                if existing_tools is None or existing_tools < exc.tool_calls:
+                    partial_summary["tool_calls"] = exc.tool_calls
+                if not partial_summary.get("session_id") and exc.session_id:
+                    partial_summary["session_id"] = exc.session_id
+                last_state = {
+                    "phase": exc.phase,
+                    "last_tool": exc.last_tool,
+                    "stream_chars": exc.stream_chars,
+                    "idle_s": exc.idle_s,
+                }
+            if partial_summary.get("resolved_model"):
+                reported_model = _format_display_model(str(partial_summary["resolved_model"]))
+            if last_state is not None:
+                turns_val = partial_summary.get("num_turns")
+                tools_val = partial_summary.get("tool_calls")
+                sess_val = partial_summary.get("session_id")
+                diag = (
+                    f"turns={turns_val if turns_val is not None else 0}, "
+                    f"tools={tools_val if tools_val is not None else 0}, "
+                    f"phase={last_state['phase']}, "
+                    f"last_tool={last_state['last_tool'] or '-'}, "
+                    f"stream_chars={last_state['stream_chars']}, "
+                    f"idle={last_state['idle_s']}s, "
+                    f"session={sess_val or 'none'}"
+                )
+                msg = f"{backend} CLI timed out after {args.timeout}s ({diag})."
+                if sess_val and args.persist_session:
+                    if backend == "codex" and args.mode == "worktree":
+                        msg += f" Resume with --mode edit --cwd <worktree-path> --resume {sess_val}"
+                    else:
+                        msg += f" Resume with --resume {sess_val}"
+            else:
+                msg = f"{backend} CLI timed out after {args.timeout}s."
         if history_enabled:
             _append_history(
                 history_path,
@@ -4030,34 +4299,32 @@ def main(argv: list[str] | None = None) -> int:
                     effective_effort=effective_effort,
                     ok=False,
                     exit_code=124,
-                    summary={"duration_ms": elapsed_ms},
+                    summary=partial_summary,
                     capped_from=capped_from,
                 ),
             )
         if args.format == "json":
-            print(
-                json.dumps(
-                    {
-                        "ok": False,
-                        "backend": backend,
-                        "mode": args.mode,
-                        "profile": args.profile,
-                        "model": reported_model,
-                        "effort": effective_effort or "default",
-                        "binary": str(binary),
-                        "result": "",
-                        "is_error": True,
-                        "session_id": None,
-                        "duration_ms": elapsed_ms,
-                        "num_turns": None,
-                        "tool_calls": None,
-                        "total_cost_usd": None,
-                        "usage": None,
-                        "stderr": msg,
-                    },
-                    ensure_ascii=False,
-                )
-            )
+            timeout_payload: dict[str, object] = {
+                "ok": False,
+                "backend": backend,
+                "mode": args.mode,
+                "profile": args.profile,
+                "model": reported_model,
+                "effort": effective_effort or "default",
+                "binary": str(binary),
+                "result": "",
+                "is_error": True,
+                "session_id": partial_summary.get("session_id"),
+                "duration_ms": elapsed_ms,
+                "num_turns": partial_summary.get("num_turns"),
+                "tool_calls": partial_summary.get("tool_calls"),
+                "total_cost_usd": partial_summary.get("total_cost_usd"),
+                "usage": partial_summary.get("usage"),
+                "stderr": msg,
+            }
+            if last_state is not None:
+                timeout_payload["last_state"] = last_state
+            print(json.dumps(timeout_payload, ensure_ascii=False))
         else:
             print(f"Error: {msg}", file=sys.stderr)
         return 124

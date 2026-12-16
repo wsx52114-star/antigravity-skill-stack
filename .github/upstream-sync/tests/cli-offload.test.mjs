@@ -103,6 +103,8 @@ turns = int(os.environ.get("FAKE_CLAUDE_TURNS", "1") or "1")
 tool_calls = int(os.environ.get("FAKE_CLAUDE_TOOL_CALLS", "0") or "0")
 turn_sleep_ms = float(os.environ.get("FAKE_CLAUDE_TURN_SLEEP_MS", "0") or "0")
 split_blocks = os.environ.get("FAKE_CLAUDE_SPLIT_BLOCKS", "0") == "1"
+partial_stream = os.environ.get("FAKE_CLAUDE_PARTIAL_STREAM", "0") == "1"
+hang_after_partial_s = float(os.environ.get("FAKE_CLAUDE_HANG_AFTER_PARTIAL_S", "0") or "0")
 spawn_bg_pipe = os.environ.get("FAKE_CLAUDE_SPAWN_BG_PIPE", "0") == "1"
 bg_pipe_sleep_s = float(os.environ.get("FAKE_BG_PIPE_SLEEP_S", "5.0") or "5.0")
 use_u2028 = os.environ.get("FAKE_CLAUDE_RESULT_U2028", "0") == "1"
@@ -116,6 +118,29 @@ init_event = {"type": "system", "subtype": "init", "session_id": "claude-sess-12
 if stream_model:
     init_event["model"] = stream_model
 print(json.dumps(init_event), flush=True)
+if partial_stream:
+    print(json.dumps({"type": "system", "subtype": "status", "status": "requesting", "session_id": "claude-sess-123"}), flush=True)
+    print(json.dumps({"type": "stream_event", "session_id": "claude-sess-123", "event": {"type": "message_start", "message": {"id": "msg_p1", "role": "assistant", "model": stream_model or "claude-sonnet-5-5"}}}), flush=True)
+    print(json.dumps({"type": "stream_event", "session_id": "claude-sess-123", "event": {"type": "content_block_start", "index": 0, "content_block": {"type": "thinking", "thinking": ""}}}), flush=True)
+    print(json.dumps({"type": "stream_event", "session_id": "claude-sess-123", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "thinking_delta", "thinking": "x" * 120}}}), flush=True)
+    if turn_sleep_ms > 0:
+        time.sleep(turn_sleep_ms / 1000.0)
+    print(json.dumps({"type": "stream_event", "session_id": "claude-sess-123", "event": {"type": "content_block_stop", "index": 0}}), flush=True)
+    print(json.dumps({"type": "assistant", "session_id": "claude-sess-123", "message": {"id": "msg_p1", "role": "assistant", "usage": {"input_tokens": 50, "cache_creation_input_tokens": 100, "cache_read_input_tokens": 400, "output_tokens": 80}, "content": [{"type": "tool_use", "id": "toolu_p1", "name": "Read", "input": {"file_path": "a.py"}}]}}), flush=True)
+    # Subagent events with parent_tool_use_id must not increment main turns or overwrite phase
+    print(json.dumps({"type": "stream_event", "session_id": "subagent-sess", "parent_tool_use_id": "toolu_p1", "event": {"type": "message_start", "message": {"id": "msg_sub_1", "role": "assistant"}}}), flush=True)
+    print(json.dumps({"type": "assistant", "session_id": "subagent-sess", "parent_tool_use_id": "toolu_p1", "message": {"id": "msg_sub_1", "role": "assistant", "content": [{"type": "tool_use", "id": "toolu_sub_1", "name": "Grep", "input": {}}]}}), flush=True)
+    print(json.dumps({"type": "user", "session_id": "claude-sess-123", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_p1", "content": "ok"}]}}), flush=True)
+    print(json.dumps({"type": "stream_event", "session_id": "claude-sess-123", "event": {"type": "message_start", "message": {"id": "msg_p2", "role": "assistant", "model": stream_model or "claude-sonnet-5-5"}}}), flush=True)
+    print(json.dumps({"type": "stream_event", "session_id": "claude-sess-123", "event": {"type": "content_block_start", "index": 0, "content_block": {"type": "tool_use", "id": "toolu_p2", "name": "Write", "input": {}}}}), flush=True)
+    print(json.dumps({"type": "stream_event", "session_id": "claude-sess-123", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "input_json_delta", "partial_json": "y" * 250}}}), flush=True)
+    if turn_sleep_ms > 0:
+        time.sleep(turn_sleep_ms / 1000.0)
+    if hang_after_partial_s > 0:
+        time.sleep(hang_after_partial_s)
+    print(json.dumps({"type": "assistant", "session_id": "claude-sess-123", "message": {"id": "msg_p2", "role": "assistant", "content": [{"type": "tool_use", "id": "toolu_p2", "name": "Write", "input": {"file_path": "out.py", "content": "y"}}]}}), flush=True)
+    print(json.dumps({"type": "result", "is_error": False, "result": f"Claude回覆: {stdin_text}", "session_id": "claude-sess-123", "duration_ms": 55, "num_turns": 2}), flush=True)
+    sys.exit(0)
 for t in range(1, turns + 1):
     if turn_sleep_ms > 0:
         time.sleep(turn_sleep_ms / 1000.0)
@@ -259,6 +284,7 @@ extra_turns = int(os.environ.get("FAKE_CODEX_TURNS", "1") or "1")
 tool_calls = int(os.environ.get("FAKE_CODEX_TOOL_CALLS", "0") or "0")
 turn_sleep_ms = float(os.environ.get("FAKE_CODEX_TURN_SLEEP_MS", "0") or "0")
 single_turn_tools = int(os.environ.get("FAKE_CODEX_SINGLE_TURN_TOOLS", "0") or "0")
+hang_after_tool_s = float(os.environ.get("FAKE_CODEX_HANG_AFTER_TOOL_S", "0") or "0")
 omit_item_id = os.environ.get("FAKE_CODEX_OMIT_ITEM_ID", "0") == "1"
 use_u2028 = os.environ.get("FAKE_CODEX_RESULT_U2028", "0") == "1"
 if use_u2028:
@@ -299,6 +325,8 @@ elif extra_turns > 1:
 else:
     for k in range(tool_calls):
         print(json.dumps({"type": "item.started", "item": {"id": f"cmd-{k}", "type": "command_execution"}}, ensure_ascii=False), flush=True)
+        if hang_after_tool_s > 0:
+            time.sleep(hang_after_tool_s)
         print(json.dumps({"type": "item.completed", "item": {"id": f"cmd-{k}", "type": "command_execution", "exit_code": 0}}, ensure_ascii=False), flush=True)
     print(json.dumps({
         "type": "item.completed",
@@ -2205,6 +2233,113 @@ test("Claude fable alias auto-downgrades to latest opus when the catalog lacks f
     // No catalog at all -> keep the fable alias for the CLI to resolve
     run = runDeep(emptyCfg);
     assert.equal(argAfter(run.argv, "--model"), "fable");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("Claude --include-partial-messages live phase/stream_chars/idle heartbeats and timeout partial telemetry", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "cli-offload-partial-"));
+  try {
+    const claudeBin = makeFakeClaude(path.join(root, "cbin"));
+    const traceFile = path.join(root, "trace.json");
+    const histFile = path.join(root, "history.jsonl");
+
+    // 1) Claude command includes --include-partial-messages and emits phase, stream_chars, idle heartbeats
+    const liveRes = runWorker(
+      ["--backend", "claude", "--claude-bin", claudeBin, "--progress-interval", "0.08", "--prompt", "stream"],
+      {
+        env: {
+          FAKE_CLAUDE_TRACE: traceFile,
+          FAKE_CLAUDE_PARTIAL_STREAM: "1",
+          FAKE_CLAUDE_TURN_SLEEP_MS: "220",
+        },
+      },
+    );
+    assert.equal(liveRes.status, 0, liveRes.stderr);
+    const argv = traceArgv(traceFile);
+    assert.ok(argv.includes("--include-partial-messages"), "Claude command must pass --include-partial-messages");
+    assert.match(liveRes.stderr, /phase=thinking stream_chars=120 idle=\d+s/);
+    assert.match(liveRes.stderr, /phase=tool_input:Write stream_chars=250 idle=\d+s/);
+
+    // 2) Timeout with partial stream recovers turns, tool_calls, session_id, usage, last_state, and --resume hint
+    const timeoutJsonRes = runWorker(
+      [
+        "--backend", "claude", "--claude-bin", claudeBin,
+        "--persist-session", "--timeout", "2",
+        "--history-file", histFile, "--format", "json", "--prompt", "slow-write",
+      ],
+      {
+        env: {
+          CLI_OFFLOAD_NO_HISTORY: "0",
+          FAKE_CLAUDE_PARTIAL_STREAM: "1",
+          FAKE_CLAUDE_TURN_SLEEP_MS: "0",
+          FAKE_CLAUDE_HANG_AFTER_PARTIAL_S: "5.0",
+        },
+      },
+    );
+    assert.equal(timeoutJsonRes.status, 124, timeoutJsonRes.stderr);
+    const timeoutJson = JSON.parse(timeoutJsonRes.stdout);
+    assert.equal(timeoutJson.ok, false);
+    assert.equal(timeoutJson.session_id, "claude-sess-123");
+    assert.equal(timeoutJson.num_turns, 2);
+    assert.equal(timeoutJson.tool_calls, 1);
+    assert.deepEqual(timeoutJson.usage, {
+      input_tokens: 50,
+      cache_read_tokens: 400,
+      cache_creation_tokens: 100,
+      output_tokens: 80,
+    });
+    assert.equal(timeoutJson.last_state.phase, "tool_input:Write");
+    assert.equal(timeoutJson.last_state.last_tool, "Read");
+    assert.equal(timeoutJson.last_state.stream_chars, 250);
+    assert.equal(typeof timeoutJson.last_state.idle_s, "number");
+    assert.match(timeoutJson.stderr, /phase=tool_input:Write/);
+    assert.match(timeoutJson.stderr, /Resume with --resume claude-sess-123/);
+
+    // History ledger also records partial turns, tool_calls, session_id, and usage on exit 124
+    const histRec = JSON.parse(readFileSync(histFile, "utf8").trim().split("\n").at(-1));
+    assert.equal(histRec.exit_code, 124);
+    assert.equal(histRec.turns, 2);
+    assert.equal(histRec.tool_calls, 1);
+    assert.equal(histRec.session_id, "claude-sess-123");
+    assert.equal(histRec.usage.output_tokens, 80);
+
+    // Text mode timeout stderr also prints diagnostic state without --resume when --persist-session is absent
+    const timeoutTextRes = runWorker(
+      ["--backend", "claude", "--claude-bin", claudeBin, "--timeout", "2", "--prompt", "slow-text"],
+      {
+        env: {
+          FAKE_CLAUDE_PARTIAL_STREAM: "1",
+          FAKE_CLAUDE_TURN_SLEEP_MS: "0",
+          FAKE_CLAUDE_HANG_AFTER_PARTIAL_S: "5.0",
+        },
+      },
+    );
+    assert.equal(timeoutTextRes.status, 124);
+    assert.match(timeoutTextRes.stderr, /turns=2, tools=1, phase=tool_input:Write, last_tool=Read, stream_chars=250, idle=\d+s, session=claude-sess-123/);
+    assert.doesNotMatch(timeoutTextRes.stderr, /Resume with --resume/);
+
+    // 3) Partial stream + --max-turns still enforces turn cap cleanly (subagent events ignored)
+    const partialCapRes = runWorker(
+      ["--backend", "claude", "--claude-bin", claudeBin, "--max-turns", "1", "--format", "json", "--prompt", "cap"],
+      { env: { FAKE_CLAUDE_PARTIAL_STREAM: "1", FAKE_CLAUDE_TURN_SLEEP_MS: "0" } },
+    );
+    assert.equal(partialCapRes.status, 125, partialCapRes.stderr);
+    assert.match(JSON.parse(partialCapRes.stdout).stderr, /--max-turns=1/);
+
+    // 4) Codex timeout recovers thread_id and running tool phase
+    const codexBin = makeFakeCodex(path.join(root, "xbin"));
+    const codexTimeoutRes = runWorker(
+      ["--backend", "codex", "--codex-bin", codexBin, "--persist-session", "--timeout", "2", "--format", "json", "--prompt", "slow-codex"],
+      { env: { FAKE_CODEX_TOOL_CALLS: "1", FAKE_CODEX_HANG_AFTER_TOOL_S: "5.0" } },
+    );
+    assert.equal(codexTimeoutRes.status, 124, codexTimeoutRes.stderr);
+    const codexTimeoutJson = JSON.parse(codexTimeoutRes.stdout);
+    assert.equal(codexTimeoutJson.session_id, "codex-thread-456");
+    assert.equal(codexTimeoutJson.last_state.phase, "running:command_execution");
+    assert.equal(codexTimeoutJson.last_state.last_tool, "command_execution");
+    assert.match(codexTimeoutJson.stderr, /Resume with --resume codex-thread-456/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
