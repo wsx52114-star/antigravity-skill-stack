@@ -61,7 +61,7 @@ python <cli-offload-dir>/cli-worker/scripts/cli_worker.py \
   --prompt-file "<scratch-dir>/cross-review-brief.md"
 ```
 
-Set `NotificationTimeoutSeconds` to **at least `630`** on both background calls (Claude `deep` at `high` effort, especially `claude-fable-5.2`, regularly runs 320–350s and can hit the default 300s timeout without `--timeout 600`) and wait for completion notifications rather than polling early.
+Set `NotificationTimeoutSeconds` to **at least `630`** on both background calls (Claude `deep` at `high` effort, especially `claude-fable-5.2`, regularly runs 320–350s and matches the default `--timeout 600`; raise to `--timeout 900` with `NotificationTimeoutSeconds >= 930` for large diffs) and wait for completion notifications rather than polling early.
 
 ## 4. Slice Verification & Deduplication (Gemini)
 

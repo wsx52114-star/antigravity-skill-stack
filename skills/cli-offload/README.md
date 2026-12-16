@@ -126,7 +126,7 @@ python skills/cli-offload/cli-worker/scripts/cli_worker.py --cleanup-worktree <t
 | **L1 本機直做** | 規劃、契約、中小型專案（`< 100` 檔且 `< 500 KB`）閱讀、小改動（`1–3` 檔且 `< 300` 行）、預設審查／研究、驗收 | **Gemini 本體**（`0×` 外部額度） | `code-review`／`design-review`／`doc-drift`／`research` 預設走原生工具與子代理 |
 | **L2 大專案探索** | 有效檔案 `>= 100` 檔 **或** `>= 500 KB` | 單一 `cli-worker`，`--mode readonly`（Claude 停用 `Agent`/`Task` 防止遞迴燒額度） | 粗掃用 `fast`（`gpt-6.2-sol` 具 500K 視窗）；深追切 `balanced` 搭 `--persist-session` + `--resume` |
 | **L3 獨立／跨模型審查** | `/cross-review`，或經使用者指定／允許的外包審查與高風險複審（免 Git commit） | 最多 **1 Claude + 1 Codex** 平行；盲審 `--mode cold`、實碼 `--mode readonly` | 例行／複審用 `balanced`；`/cross-review` 升至 `deep`（受 `confirmBeforeDeep` 與 `maxProfile` 節制） |
-| **L4 大型實作與多檔寫入** | 預估寫入 `>= 4` 檔 **或** `>= 300` 行（不受專案總檔案數限制） | 單一 `cli-worker`，預設 `--mode worktree`；無 `HEAD`／非 Git／需讀未 commit 骨架時自動退回嚴格序列 `--mode edit` | 樣板／單元測試用 `fast`，核心開發用 `balanced`；設 `--timeout 600`、`--max-turns 45–60` |
+| **L4 大型實作與多檔寫入** | 預估寫入 `>= 4` 檔 **或** `>= 300` 行（不受專案總檔案數限制） | 單一 `cli-worker`，預設 `--mode worktree`；無 `HEAD`／非 Git／需讀未 commit 骨架時自動退回嚴格序列 `--mode edit` | 樣板／單元測試用 `fast`，核心開發用 `balanced`；預設 `--timeout 900`、`--max-turns 45–60`；易產生大腳本（`>= ~500` 行）或大型檔案（`>= 200 KB`）的任務須加 `--persist-session`、分段執行，重型單階段可調高至 `--timeout 1200` |
 
 ### 預設組與統一版本號對照表
 
