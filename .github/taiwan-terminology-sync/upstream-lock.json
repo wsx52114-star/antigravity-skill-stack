@@ -1,14 +1,14 @@
 {
   "repository": "https://github.com/frank890417/taiwan-md",
-  "commit": "5c0f203b28670af11e4b175738372ebe54fc7c18",
+  "commit": "9ca8377f7ac0a33370ad0bb4ccf5eb3dd940baba",
   "source_paths": [
     "README.md",
     "data/terminology/*.yaml"
   ],
   "snapshot": "terminology.snapshot.json",
-  "snapshot_sha256": "5bb19734bf8f7e6bce4864538e10c04240c177e6ec9c553feb9da4740be69b38",
-  "terms": 2303,
+  "snapshot_sha256": "c3d06879a05cd710b5f8152dda44b89c711268fac0ee4b4714e0c986fb735867",
+  "terms": 2360,
   "severity_a": 30,
   "severity_b": 12,
-  "syncedAt": "2026-12-08T01:02:08.992309+00:00"
+  "syncedAt": "2026-12-14T13:26:36.041490+00:00"
 }

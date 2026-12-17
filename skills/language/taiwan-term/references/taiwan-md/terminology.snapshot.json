@@ -1,13 +1,13 @@
 {
   "schema_version": 1,
   "source": {
-    "commit": "5c0f203b28670af11e4b175738372ebe54fc7c18",
+    "commit": "9ca8377f7ac0a33370ad0bb4ccf5eb3dd940baba",
     "repository": "https://github.com/frank890417/taiwan-md"
   },
   "statistics": {
     "severity_a": 30,
     "severity_b": 12,
-    "terms": 2303
+    "terms": 2360
   },
   "terms": [
     {
@@ -814,6 +814,18 @@
     },
     {
       "china": [
+        "中介"
+      ],
+      "detection": null,
+      "fork_type": "F",
+      "source_file": "仲介.yaml",
+      "taiwan": [
+        "仲介",
+        "房仲"
+      ]
+    },
+    {
+      "china": [
         "中國台灣"
       ],
       "detection": null,
@@ -854,6 +866,18 @@
       "source_file": "中階.yaml",
       "taiwan": [
         "中階"
+      ]
+    },
+    {
+      "china": [
+        "中考"
+      ],
+      "detection": null,
+      "fork_type": "",
+      "source_file": "國中教育會考.yaml",
+      "taiwan": [
+        "國中教育會考",
+        "會考"
       ]
     },
     {
@@ -1133,6 +1157,29 @@
       "source_file": "二哈.yaml",
       "taiwan": [
         "哈士奇"
+      ]
+    },
+    {
+      "china": [
+        "二噁英"
+      ],
+      "detection": null,
+      "fork_type": "B",
+      "source_file": "戴奧辛.yaml",
+      "taiwan": [
+        "戴奧辛"
+      ]
+    },
+    {
+      "china": [
+        "二手房"
+      ],
+      "detection": null,
+      "fork_type": "B",
+      "source_file": "中古屋.yaml",
+      "taiwan": [
+        "中古屋",
+        "二手屋"
       ]
     },
     {
@@ -1427,6 +1474,18 @@
         "形象",
         "人物設定",
         "人設"
+      ]
+    },
+    {
+      "china": [
+        "人造革"
+      ],
+      "detection": null,
+      "fork_type": "B",
+      "source_file": "人造皮.yaml",
+      "taiwan": [
+        "人造皮",
+        "合成皮"
       ]
     },
     {
@@ -2919,6 +2978,17 @@
     },
     {
       "china": [
+        "內幕交易"
+      ],
+      "detection": null,
+      "fork_type": "B",
+      "source_file": "內線交易.yaml",
+      "taiwan": [
+        "內線交易"
+      ]
+    },
+    {
+      "china": [
         "內捲",
         "內卷"
       ],
@@ -3166,6 +3236,17 @@
       "source_file": "公家宿舍.yaml",
       "taiwan": [
         "公家宿舍"
+      ]
+    },
+    {
+      "china": [
+        "公文包"
+      ],
+      "detection": null,
+      "fork_type": "F",
+      "source_file": "公事包.yaml",
+      "taiwan": [
+        "公事包"
       ]
     },
     {
@@ -3616,6 +3697,17 @@
       "source_file": "國中.yaml",
       "taiwan": [
         "國中"
+      ]
+    },
+    {
+      "china": [
+        "利好"
+      ],
+      "detection": null,
+      "fork_type": "B",
+      "source_file": "利多.yaml",
+      "taiwan": [
+        "利多"
       ]
     },
     {
@@ -4500,6 +4592,18 @@
       "source_file": "解除安裝.yaml",
       "taiwan": [
         "解除安裝"
+      ]
+    },
+    {
+      "china": [
+        "厄爾尼諾"
+      ],
+      "detection": null,
+      "fork_type": "B",
+      "source_file": "聖嬰.yaml",
+      "taiwan": [
+        "聖嬰",
+        "聖嬰現象"
       ]
     },
     {
@@ -5600,6 +5704,17 @@
     },
     {
       "china": [
+        "噴氣式飛機"
+      ],
+      "detection": null,
+      "fork_type": "B",
+      "source_file": "噴射機.yaml",
+      "taiwan": [
+        "噴射機"
+      ]
+    },
+    {
+      "china": [
         "四叉樹"
       ],
       "detection": null,
@@ -5839,6 +5954,17 @@
       "source_file": "總統.yaml",
       "taiwan": [
         "總統"
+      ]
+    },
+    {
+      "china": [
+        "國際象棋"
+      ],
+      "detection": null,
+      "fork_type": "F",
+      "source_file": "西洋棋.yaml",
+      "taiwan": [
+        "西洋棋"
       ]
     },
     {
@@ -6332,6 +6458,17 @@
     },
     {
       "china": [
+        "基因組"
+      ],
+      "detection": null,
+      "fork_type": "B",
+      "source_file": "基因體.yaml",
+      "taiwan": [
+        "基因體"
+      ]
+    },
+    {
+      "china": [
         "基帶"
       ],
       "detection": null,
@@ -6416,6 +6553,17 @@
       "source_file": "堆疊框.yaml",
       "taiwan": [
         "堆疊框"
+      ]
+    },
+    {
+      "china": [
+        "報告文學"
+      ],
+      "detection": null,
+      "fork_type": "B",
+      "source_file": "報導文學.yaml",
+      "taiwan": [
+        "報導文學"
       ]
     },
     {
@@ -6532,6 +6680,17 @@
     },
     {
       "china": [
+        "填埋場"
+      ],
+      "detection": null,
+      "fork_type": "B",
+      "source_file": "掩埋場.yaml",
+      "taiwan": [
+        "掩埋場"
+      ]
+    },
+    {
+      "china": [
         "增值稅"
       ],
       "detection": null,
@@ -6631,6 +6790,17 @@
     },
     {
       "china": [
+        "外匯儲備"
+      ],
+      "detection": null,
+      "fork_type": "B",
+      "source_file": "外匯存底.yaml",
+      "taiwan": [
+        "外匯存底"
+      ]
+    },
+    {
+      "china": [
         "外卖"
       ],
       "detection": null,
@@ -6693,6 +6863,18 @@
       "source_file": "多工.yaml",
       "taiwan": [
         "多工"
+      ]
+    },
+    {
+      "china": [
+        "多動症"
+      ],
+      "detection": null,
+      "fork_type": "B",
+      "source_file": "過動症.yaml",
+      "taiwan": [
+        "過動症",
+        "注意力不足過動症"
       ]
     },
     {
@@ -6969,6 +7151,18 @@
     },
     {
       "china": [
+        "太陽鏡"
+      ],
+      "detection": null,
+      "fork_type": "B",
+      "source_file": "太陽眼鏡.yaml",
+      "taiwan": [
+        "太陽眼鏡",
+        "墨鏡"
+      ]
+    },
+    {
+      "china": [
         "奇葩"
       ],
       "detection": null,
@@ -7125,6 +7319,17 @@
       "taiwan": [
         "好膚質",
         "好看"
+      ]
+    },
+    {
+      "china": [
+        "嬉皮士"
+      ],
+      "detection": null,
+      "fork_type": "F",
+      "source_file": "嬉皮.yaml",
+      "taiwan": [
+        "嬉皮"
       ]
     },
     {
@@ -7474,6 +7679,17 @@
     },
     {
       "china": [
+        "安非他明"
+      ],
+      "detection": null,
+      "fork_type": "B",
+      "source_file": "安非他命.yaml",
+      "taiwan": [
+        "安非他命"
+      ]
+    },
+    {
+      "china": [
         "宏"
       ],
       "detection": null,
@@ -7708,6 +7924,17 @@
     },
     {
       "china": [
+        "富營養化"
+      ],
+      "detection": null,
+      "fork_type": "B",
+      "source_file": "優養化.yaml",
+      "taiwan": [
+        "優養化"
+      ]
+    },
+    {
+      "china": [
         "實例化"
       ],
       "detection": null,
@@ -7805,6 +8032,17 @@
       "source_file": "防寫.yaml",
       "taiwan": [
         "防寫"
+      ]
+    },
+    {
+      "china": [
+        "寫字樓"
+      ],
+      "detection": null,
+      "fork_type": "B",
+      "source_file": "辦公大樓.yaml",
+      "taiwan": [
+        "辦公大樓"
       ]
     },
     {
@@ -10384,6 +10622,17 @@
     },
     {
       "china": [
+        "托管班"
+      ],
+      "detection": null,
+      "fork_type": "B",
+      "source_file": "安親班.yaml",
+      "taiwan": [
+        "安親班"
+      ]
+    },
+    {
+      "china": [
         "扩展"
       ],
       "detection": null,
@@ -10565,6 +10814,17 @@
     },
     {
       "china": [
+        "投影儀"
+      ],
+      "detection": null,
+      "fork_type": "B",
+      "source_file": "投影機.yaml",
+      "taiwan": [
+        "投影機"
+      ]
+    },
+    {
+      "china": [
         "抖色"
       ],
       "detection": null,
@@ -10606,6 +10866,17 @@
       "taiwan": [
         "故障",
         "發神經"
+      ]
+    },
+    {
+      "china": [
+        "拉尼娜"
+      ],
+      "detection": null,
+      "fork_type": "B",
+      "source_file": "反聖嬰.yaml",
+      "taiwan": [
+        "反聖嬰"
       ]
     },
     {
@@ -10953,6 +11224,19 @@
       "taiwan": [
         "親民",
         "接地氣"
+      ]
+    },
+    {
+      "china": [
+        "接線板",
+        "插線板",
+        "插排"
+      ],
+      "detection": null,
+      "fork_type": "",
+      "source_file": "延長線.yaml",
+      "taiwan": [
+        "延長線"
       ]
     },
     {
@@ -13058,6 +13342,17 @@
     },
     {
       "china": [
+        "朋克"
+      ],
+      "detection": null,
+      "fork_type": "B",
+      "source_file": "龐克.yaml",
+      "taiwan": [
+        "龐克"
+      ]
+    },
+    {
+      "china": [
         "朋友圈"
       ],
       "detection": null,
@@ -13260,6 +13555,18 @@
     },
     {
       "china": [
+        "本壘打"
+      ],
+      "detection": null,
+      "fork_type": "B",
+      "source_file": "全壘打.yaml",
+      "taiwan": [
+        "全壘打",
+        "紅不讓"
+      ]
+    },
+    {
+      "china": [
         "本科"
       ],
       "detection": null,
@@ -13346,6 +13653,17 @@
         "倒楣",
         "倒霉",
         "慘了"
+      ]
+    },
+    {
+      "china": [
+        "東盟"
+      ],
+      "detection": null,
+      "fork_type": "B",
+      "source_file": "東協.yaml",
+      "taiwan": [
+        "東協"
       ]
     },
     {
@@ -13712,6 +14030,18 @@
       "taiwan": [
         "原PO",
         "版主"
+      ]
+    },
+    {
+      "china": [
+        "樓盤"
+      ],
+      "detection": null,
+      "fork_type": "",
+      "source_file": "建案.yaml",
+      "taiwan": [
+        "建案",
+        "推案"
       ]
     },
     {
@@ -14214,6 +14544,17 @@
     },
     {
       "china": [
+        "毛坯房"
+      ],
+      "detection": null,
+      "fork_type": "",
+      "source_file": "毛胚屋.yaml",
+      "taiwan": [
+        "毛胚屋"
+      ]
+    },
+    {
+      "china": [
         "毛玻璃"
       ],
       "detection": null,
@@ -14323,6 +14664,17 @@
         "有氣氛",
         "有情調",
         "很有 fu"
+      ]
+    },
+    {
+      "china": [
+        "氨基酸"
+      ],
+      "detection": null,
+      "fork_type": "orthographic",
+      "source_file": "胺基酸.yaml",
+      "taiwan": [
+        "胺基酸"
       ]
     },
     {
@@ -14556,6 +14908,17 @@
     },
     {
       "china": [
+        "泥石流"
+      ],
+      "detection": null,
+      "fork_type": "B",
+      "source_file": "土石流.yaml",
+      "taiwan": [
+        "土石流"
+      ]
+    },
+    {
+      "china": [
         "注册资本"
       ],
       "detection": null,
@@ -14585,6 +14948,17 @@
       "source_file": "登出帳戶.yaml",
       "taiwan": [
         "登出帳戶"
+      ]
+    },
+    {
+      "china": [
+        "洗甲水"
+      ],
+      "detection": null,
+      "fork_type": "B",
+      "source_file": "去光水.yaml",
+      "taiwan": [
+        "去光水"
       ]
     },
     {
@@ -16146,7 +16520,8 @@
     },
     {
       "china": [
-        "电饭锅"
+        "电饭锅",
+        "電飯煲"
       ],
       "detection": null,
       "fork_type": "B",
@@ -16333,6 +16708,17 @@
     },
     {
       "china": [
+        "發展中國家"
+      ],
+      "detection": null,
+      "fork_type": "B",
+      "source_file": "開發中國家.yaml",
+      "taiwan": [
+        "開發中國家"
+      ]
+    },
+    {
+      "china": [
         "發短信"
       ],
       "detection": null,
@@ -16351,6 +16737,18 @@
       "source_file": "傳送.yaml",
       "taiwan": [
         "傳送"
+      ]
+    },
+    {
+      "china": [
+        "發達國家"
+      ],
+      "detection": null,
+      "fork_type": "B",
+      "source_file": "已開發國家.yaml",
+      "taiwan": [
+        "已開發國家",
+        "先進國家"
       ]
     },
     {
@@ -16624,6 +17022,17 @@
       "source_file": "看診.yaml",
       "taiwan": [
         "看診"
+      ]
+    },
+    {
+      "china": [
+        "真題"
+      ],
+      "detection": null,
+      "fork_type": "B",
+      "source_file": "考古題.yaml",
+      "taiwan": [
+        "考古題"
       ]
     },
     {
@@ -17180,6 +17589,17 @@
       "source_file": "社群網路.yaml",
       "taiwan": [
         "社群網路"
+      ]
+    },
+    {
+      "china": [
+        "社保"
+      ],
+      "detection": null,
+      "fork_type": "",
+      "source_file": "社會保險.yaml",
+      "taiwan": [
+        "社會保險"
       ]
     },
     {
@@ -18481,6 +18901,17 @@
     },
     {
       "china": [
+        "紅細胞"
+      ],
+      "detection": null,
+      "fork_type": "B",
+      "source_file": "紅血球.yaml",
+      "taiwan": [
+        "紅血球"
+      ]
+    },
+    {
+      "china": [
         "紅綠燈",
         "交通信號燈"
       ],
@@ -19416,6 +19847,17 @@
     },
     {
       "china": [
+        "考研"
+      ],
+      "detection": null,
+      "fork_type": "",
+      "source_file": "考研究所.yaml",
+      "taiwan": [
+        "考研究所"
+      ]
+    },
+    {
+      "china": [
         "耐克"
       ],
       "detection": null,
@@ -19763,6 +20205,18 @@
     },
     {
       "china": [
+        "自動售貨機"
+      ],
+      "detection": null,
+      "fork_type": "B",
+      "source_file": "自動販賣機.yaml",
+      "taiwan": [
+        "自動販賣機",
+        "販賣機"
+      ]
+    },
+    {
+      "china": [
         "自動檔"
       ],
       "detection": null,
@@ -19909,6 +20363,17 @@
     },
     {
       "china": [
+        "航天飛機"
+      ],
+      "detection": null,
+      "fork_type": "B",
+      "source_file": "太空梭.yaml",
+      "taiwan": [
+        "太空梭"
+      ]
+    },
+    {
+      "china": [
         "航班"
       ],
       "detection": null,
@@ -19916,6 +20381,17 @@
       "source_file": "班機.yaml",
       "taiwan": [
         "班機"
+      ]
+    },
+    {
+      "china": [
+        "航站樓"
+      ],
+      "detection": null,
+      "fork_type": "B",
+      "source_file": "航廈.yaml",
+      "taiwan": [
+        "航廈"
       ]
     },
     {
@@ -20301,6 +20777,17 @@
     },
     {
       "china": [
+        "薩克斯管"
+      ],
+      "detection": null,
+      "fork_type": "B",
+      "source_file": "薩克斯風.yaml",
+      "taiwan": [
+        "薩克斯風"
+      ]
+    },
+    {
+      "china": [
         "薯條"
       ],
       "detection": null,
@@ -20571,6 +21058,18 @@
     },
     {
       "china": [
+        "行駛證"
+      ],
+      "detection": null,
+      "fork_type": "B",
+      "source_file": "行車執照.yaml",
+      "taiwan": [
+        "行車執照",
+        "行照"
+      ]
+    },
+    {
+      "china": [
         "衛生巾"
       ],
       "detection": null,
@@ -20589,6 +21088,18 @@
       "source_file": "免洗筷.yaml",
       "taiwan": [
         "免洗筷"
+      ]
+    },
+    {
+      "china": [
+        "衛生間"
+      ],
+      "detection": null,
+      "fork_type": "",
+      "source_file": "廁所.yaml",
+      "taiwan": [
+        "廁所",
+        "洗手間"
       ]
     },
     {
@@ -21704,6 +22215,17 @@
     },
     {
       "china": [
+        "負增長"
+      ],
+      "detection": null,
+      "fork_type": "B",
+      "source_file": "負成長.yaml",
+      "taiwan": [
+        "負成長"
+      ]
+    },
+    {
+      "china": [
         "貢獻"
       ],
       "detection": null,
@@ -22254,6 +22776,17 @@
     },
     {
       "china": [
+        "身份證"
+      ],
+      "detection": null,
+      "fork_type": "orthographic",
+      "source_file": "身分證.yaml",
+      "taiwan": [
+        "身分證"
+      ]
+    },
+    {
+      "china": [
         "躺平"
       ],
       "detection": null,
@@ -22601,6 +23134,17 @@
     },
     {
       "china": [
+        "追尾"
+      ],
+      "detection": null,
+      "fork_type": "B",
+      "source_file": "追撞.yaml",
+      "taiwan": [
+        "追撞"
+      ]
+    },
+    {
+      "china": [
         "追涨"
       ],
       "detection": null,
@@ -22880,6 +23424,17 @@
     },
     {
       "china": [
+        "遊園會"
+      ],
+      "detection": null,
+      "fork_type": "orthographic",
+      "source_file": "園遊會.yaml",
+      "taiwan": [
+        "園遊會"
+      ]
+    },
+    {
+      "china": [
         "運營"
       ],
       "detection": null,
@@ -22920,6 +23475,18 @@
       "source_file": "過適.yaml",
       "taiwan": [
         "過適"
+      ]
+    },
+    {
+      "china": [
+        "過家家"
+      ],
+      "detection": null,
+      "fork_type": "B",
+      "source_file": "扮家家酒.yaml",
+      "taiwan": [
+        "扮家家酒",
+        "家家酒"
       ]
     },
     {
@@ -22968,7 +23535,7 @@
     },
     {
       "china": [
-        "道․瓊斯指數"
+        "道·瓊斯指數"
       ],
       "detection": null,
       "fork_type": "B",
@@ -23337,6 +23904,17 @@
       "source_file": "取樣率.yaml",
       "taiwan": [
         "取樣率"
+      ]
+    },
+    {
+      "china": [
+        "里氏"
+      ],
+      "detection": null,
+      "fork_type": "B",
+      "source_file": "芮氏.yaml",
+      "taiwan": [
+        "芮氏"
       ]
     },
     {
@@ -23783,7 +24361,7 @@
         "關注"
       ],
       "detection": null,
-      "fork_type": "C",
+      "fork_type": "F",
       "source_file": "關注.yaml",
       "taiwan": [
         "追蹤"
@@ -23846,6 +24424,18 @@
     },
     {
       "china": [
+        "阿司匹林"
+      ],
+      "detection": null,
+      "fork_type": "B",
+      "source_file": "阿斯匹靈.yaml",
+      "taiwan": [
+        "阿斯匹靈",
+        "阿司匹靈"
+      ]
+    },
+    {
+      "china": [
         "阿塞拜疆"
       ],
       "detection": null,
@@ -23864,6 +24454,17 @@
       "source_file": "阿拉伯聯合大公國.yaml",
       "taiwan": [
         "阿拉伯聯合大公國"
+      ]
+    },
+    {
+      "china": [
+        "阿爾茨海默病"
+      ],
+      "detection": null,
+      "fork_type": "B",
+      "source_file": "阿茲海默症.yaml",
+      "taiwan": [
+        "阿茲海默症"
       ]
     },
     {
@@ -24440,6 +25041,17 @@
     },
     {
       "china": [
+        "震中"
+      ],
+      "detection": null,
+      "fork_type": "B",
+      "source_file": "震央.yaml",
+      "taiwan": [
+        "震央"
+      ]
+    },
+    {
+      "china": [
         "青年宮"
       ],
       "detection": null,
@@ -24898,6 +25510,17 @@
       "source_file": "標頭檔.yaml",
       "taiwan": [
         "標頭檔"
+      ]
+    },
+    {
+      "china": [
+        "頭腦風暴"
+      ],
+      "detection": null,
+      "fork_type": "B",
+      "source_file": "腦力激盪.yaml",
+      "taiwan": [
+        "腦力激盪"
       ]
     },
     {
@@ -25745,6 +26368,17 @@
     },
     {
       "china": [
+        "鱷梨"
+      ],
+      "detection": null,
+      "fork_type": "B",
+      "source_file": "酪梨.yaml",
+      "taiwan": [
+        "酪梨"
+      ]
+    },
+    {
+      "china": [
         "鴨子類型"
       ],
       "detection": null,
@@ -25798,6 +26432,17 @@
       "source_file": "黏貼.yaml",
       "taiwan": [
         "貼上"
+      ]
+    },
+    {
+      "china": [
+        "黑匣子"
+      ],
+      "detection": null,
+      "fork_type": "B",
+      "source_file": "黑盒子.yaml",
+      "taiwan": [
+        "黑盒子"
       ]
     },
     {
