@@ -1,7 +1,7 @@
 {
   "repository": "https://github.com/mattpocock/skills",
-  "commit": "b2fb44151ea2afdfc7a15b5928eff495285e2dc4",
-  "syncedAt": "2026-12-08T01:01:14.110Z",
+  "commit": "dc4eb4d7e5e8c7a6720fb10d7823984ad11b49bf",
+  "syncedAt": "2026-12-14T13:25:42.486Z",
   "files": [
     "LICENSES/mattpocock-skills.LICENSE",
     "docs/agents/triage-labels.md",
