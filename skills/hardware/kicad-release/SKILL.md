@@ -10,7 +10,7 @@ Applies across five project gates: schematic completion, post-PCB sync, routing 
 ## Write and Export Approval Gate
 
 - **Read-only CLI audits** (`sch erc`, `pcb drc --refill-zones` without `--save-board`, writing JSON reports to OS temp directories) may run directly.
-- **Mutating operations** (`--save-board`, working-copy trial deletions of tracks/vias, and writing or overwriting `manufacturing/<rev>/` deliverables) require explicit user confirmation of the target revision and backup first.
+- **Mutating operations** (`--save-board`, working-copy trial deletions of tracks/vias, and writing or overwriting `manufacturing/<rev>/` deliverables) require explicit user confirmation of the target revision and backup first. The user's choice of **Auto (Agent)** mode (`kicad-schematic` `references/execution-modes.md`) authorizes isolated worktree/copy edits for the listed items only; merging or writing back to the original project and `manufacturing/<rev>/` exports each require a separate explicit user yes.
 
 ## 1. Five Sign-Off Checkpoints
 

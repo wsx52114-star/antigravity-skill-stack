@@ -1,6 +1,6 @@
 ---
 name: kicad-pcb
-description: Plan a new KiCad board from a schematic, configure .kicad_pro/.kicad_dru rules, review routing, copper zones, silkscreen placement, 4-layer power layouts, or layer-reduction prototypes.
+description: Plan a new KiCad board from a schematic, configure .kicad_pro/.kicad_dru rules, place, route, or review copper, zones, silkscreen placement, 4-layer power layouts, or layer-reduction prototypes.
 ---
 
 # KiCad PCB Layout, Routing, and Layer Reduction
@@ -13,7 +13,7 @@ With the approved plan and ERC-clean schematic, set design rules, lock mechanics
 
 - Read the project's hardware design notes first (e.g., `DESIGN_NOTES.md` or `.agents/docs/hardware-design-notes.md`; keep `.agents/CONTEXT.md` glossary-only and `DESIGN.md` for UI). Record project-specific width targets and minima, power and HV nets, ground topology, fixed parts and connectors, intentional routing exceptions, and verification commands in those notes.
 - Before editing an existing board, keep a restorable baseline in durable storage (e.g., a dated copy, archive, or Git commit with any required support files).
-- Work in an in-project copy using a distinct working basename at the project root (or an isolated Git worktree) so `${KIPRJMOD}` symbol/footprint library paths stay valid. Keep matching `.kicad_sch`, `.kicad_pro`, and `.kicad_dru` files under the working basename for DRC and parity checks.
+- Work in an in-project copy using a distinct working basename at the project root (or an isolated Git worktree; in Auto (Agent) mode, a whole-project temp copy keeping the exact basename) so `${KIPRJMOD}` symbol/footprint library paths stay valid. Keep matching `.kicad_sch`, `.kicad_pro`, and `.kicad_dru` files under the working basename for DRC and parity checks.
 - **Land rules in project files:** Write track widths, via defaults, and Netclasses into `.kicad_pro`, and write layer-specific, high-voltage creepage, or controlled-impedance custom rules into `.kicad_dru`. Treat fab minimums as manufacturing floors; size widths, vias, and clearances for thermal rise, voltage drop, and production margin. Assign explicit values to every power path.
 - **Verify sync diffs and revision identity:** Before importing schematic updates, follow `kicad-schematic` to audit reference designators, footprints, pad nets, mechanical vs. electrical mounting pads, and intentional quirks (reversed headers, split grounds, DNP, jumpers). Keep prototype copies clearly labeled beside production boards so exports always target the confirmed revision.
 
@@ -24,7 +24,8 @@ Apply these rules across all projects; document any intentional retained excepti
 ### Pad and Via Terminations (Both Sides)
 
 - **Terminate at the center:** Every routed track endpoint must land directly on the **pad center or via center** on both `F.Cu` and `B.Cu`.
-- **Enter along the natural approach:** Enter pads along the track's incoming direction—straight along the pad axis or diagonally at **45°**. If a small alignment bend is needed to hit the center, place it **inside** the pad or via copper. Avoid external detours, U-turns, or lateral offsets outside the pad just to straighten the final segment.
+- **Leave straight, then turn 45°:** Where there is room, leave the pad along its axis and make one 45° turn outside the pad. Enter diagonally at **45°** only when neighboring copper leaves no room for that. If a small alignment bend is needed to hit the center, place it **inside** the pad or via copper. Keep the route direct: a straight exit never justifies a detour, U-turn, or sideways offset.
+- **Line vias up with pads, branch from centers:** Put a via on the pad's axis so one straight piece connects them, about `0.2 mm` or more from an SMD pad edge where space allows (keep it tented when closer). Start a branch from a via or pad center on the route instead of from a point beside it.
 - **Reject invalid connections and stubs** (unless explicitly documented as an intentional exception):
   - Track stopping at the pad or via edge (copper contact only, no endpoint at center).
   - Track passing straight through a pad or via without an endpoint at center.
@@ -35,18 +36,19 @@ Apply these rules across all projects; document any intentional retained excepti
 
 - **90° and 45° routing only:** Route exclusively with 90° and 45° segments. Keep tracks short with minimal bends, and eliminate tiny fragmented segments.
 - **Uniform track width:** Keep one consistent width along each entire track. Signal tracks must use the project-specified minimum signal width (defaulting to `0.25 mm` when unspecified by the project).
-- **Power width and sense isolation:** Size power tracks for required current, temperature rise, and voltage drop; never shrink power track width for routing convenience. On revisions, preserve or improve existing power and high-current return widths and check their narrowest necks (pad entries, thermal reliefs, and vias) against the baseline. Route high-current paths and current-sense (Kelvin) lines separately from their designated sense pads.
+- **Power width and sense isolation:** Size power tracks for required current, temperature rise, and voltage drop; never shrink power track width for routing convenience. Run power trunks straight into pads and through the filter capacitors before the connector or load. On revisions, preserve or improve existing power and high-current return widths and check their narrowest necks (pad entries, thermal reliefs, and vias) against the baseline. Route high-current paths and current-sense (Kelvin) lines separately from their designated sense pads.
 
 ### Vias, Grounding, and HV Spacing
 
 - **Same-layer priority and via cleanup:** Route on the same layer whenever feasible and remove non-functional vias, while preserving parallel load-sharing vias on power nets and return vias at critical layer transitions.
-- **Copper pours and star grounding:** Refill ground zones and check DRC. Where pours connect same-net ground pads and provide the return path, omit redundant thin point-to-point ground tracks. Preserve wide high-current ground return tracks and keep star-grounding split boundaries intact (join ground branches only at the schematic-designated star point, net tie, or bridging part). Inspect islands, zone priority, thermal reliefs, and cross-zone return continuity.
+- **Copper pours and star grounding:** Refill ground zones and check DRC. Where pours connect same-net ground pads and provide the return path, omit redundant thin point-to-point ground tracks. Preserve wide high-current ground return tracks and keep star-grounding split boundaries intact (join ground branches only at the schematic-designated star point, net tie, or bridging part). Where both sides carry the same ground pour, stitch them with vias (about `2 mm` pitch in open areas, keeping at least the project's required HV clearance and creepage—and never less than `1 mm`—from mains or high-voltage copper), and move a stitching via when a track needs its place. Inspect islands, zone priority, thermal reliefs, and cross-zone return continuity.
 - **HV clearance and creepage:** Enforce working-voltage, pollution-degree, and safety-standard clearance and creepage across all copper layers, vias, pads, and board edges. Preserve or increase existing HV-to-LV spacing on revisions and report any baseline violations, neighbor-layer coupling, or external test-interface isolation gaps.
 
 ### Fixed Mechanics, Bottlenecks, and Jumpers
 
 - **Lock fixed mechanics:** Keep board outline, mounting holes, and external connector positions fixed (any change requires explicit user approval). Lock keepouts and courtyards before routing, and place decoupling/bootstrap capacitors tight to their pins.
 - **Resolve bottlenecks in order:** Adjust movable component placement, orientation, and fanout first, then re-route crossing branches as a group while holding widths and 90°/45° rules.
+- **Repeated channels:** Lay out matching channels as one block copied at a constant offset, with the same angle, side, and pin or gate assignment. If fixed parts constrain one channel, lay out that channel first and copy it to the freer one. Parts that follow a shared MCU's pins may be mirrored, in MCU pin order. Check with `scripts/board_report.py --pair IC1=IC2 ...` and record why any pair differs.
 - **Low-voltage-only `0 Ω` jumpers:** Only low-voltage nets may use `0 Ω` jumper resistors (never high-voltage or isolation nets), and only after explicit user approval. Synchronize approved jumper or footprint changes across schematic, PCB, and BOM together.
 
 ### Silkscreen Placement
@@ -61,6 +63,6 @@ Apply these rules across all projects; document any intentional retained excepti
 
 ## 4. Agent Boundary, Verification, and Sign-Off Handoff
 
-- **Agent vs. KiCad GUI boundary:** The agent may inspect/edit `.kicad_pro` Netclasses/constraints and `.kicad_dru` custom rules, parse `.kicad_pcb` stackup/widths/zones/nets/terminations/silkscreen, and analyze DRC coordinate reports. Interactive component placement and manual copper routing happen in KiCad GUI (never programmatic `.kicad_pcb` S-expression routing); output coordinate-level recommendations and stop for the user to execute in KiCad GUI. Programmatic `.kicad_pcb` edits are limited to explicit user-approved cleanup of dangling objects inside an isolated working copy verified by baseline-vs-candidate DRC.
+- **Execution mode (the user decides who edits):** The agent may inspect/edit `.kicad_pro` Netclasses/constraints and `.kicad_dru` custom rules, parse `.kicad_pcb` stackup/widths/zones/nets/terminations/silkscreen, and analyze DRC coordinate reports. Component placement, copper routing, and silkscreen edits follow the execution mode the user chooses: read [`execution-modes.md`](../kicad-schematic/references/execution-modes.md) and settle the mode before changing `.kicad_pcb`. **Manual (GUI)** is the default: give coordinate-level recommendations and stop for the user to apply them. In **Auto (Agent)**, work in the isolated workspace and follow [`references/agent-pcb-edit.md`](references/agent-pcb-edit.md).
 - **In-progress routing DRC vs. final release sign-off:** After each layout modification, refill zones and run `kicad-release` Sections 2–3 (in-progress CLI DRC `--all-track-errors --schematic-parity --refill-zones` and ERC), requiring **0 DRC errors, 0 unconnected items, 0 schematic-parity mismatches, and 0 ERC errors** alongside pad/via center termination and silkscreen audits. Reserve `kicad-release` Section 4 manufacturing exports for final confirmed-revision sign-off.
-- **Before write-back comparison and exception logging:** Before writing a revision back, follow `kicad-release`'s baseline-vs-candidate DRC workflow and compare width distributions, via counts, per-net lengths, angle compliance, and pad/via centering. Document all routing trade-offs and intentional retained exceptions (e.g., high-power pads, via arrays) in the project's hardware design notes.
+- **Before write-back comparison and exception logging:** Before writing a revision back, follow `kicad-release`'s baseline-vs-candidate DRC workflow and compare width distributions, via counts, per-net lengths, angle compliance, and pad/via centering (`scripts/board_report.py --baseline` prints these). Document all routing trade-offs and intentional retained exceptions (e.g., high-power pads, via arrays) in the project's hardware design notes.
