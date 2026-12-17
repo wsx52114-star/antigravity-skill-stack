@@ -18,6 +18,7 @@ Each skill includes its upstream MIT license and supporting references.
 - [fix-layout-shift](./fix-layout-shift/SKILL.md): Find and fix every layout shift in an app — content that jumps when fonts, images, or data arrive, buttons that move right before you click them, text that changes width when a number updates, and shifts that happen after interaction, not just on load.
 - [gestures](./gestures/SKILL.md): Build drag, swipe, and sheet interactions that track the finger 1:1 and stay interruptible.
 - [improve-animations](./improve-animations/SKILL.md): Audit motion and prepare prioritized implementation plans.
+- [interrupt-ui](./interrupt-ui/SKILL.md): Make every animation interruptible — interrupt each one halfway, find the ones that jump, restart, ignore clicks, or block the page, and fix the cause.
 - [mobile-native](./mobile-native/SKILL.md): Make mobile web interactions feel native.
 - [remove-animations](./remove-animations/SKILL.md): Find the animations an interface doesn't need and remove them — motion on keyboard actions, high-frequency surfaces, functional data, and decoration with no purpose — then clean up what they leave behind.
 - [write-swift](./write-swift/SKILL.md): Write and review modern Swift, concurrency, and tests.

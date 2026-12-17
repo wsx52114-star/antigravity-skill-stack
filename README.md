@@ -128,6 +128,7 @@ bash ~/.agents/plugins/mount.sh
 | [`fix-layout-shift`](skills/ui-design/fix-layout-shift/SKILL.md) | 可自動選用 | 找出並修正應用程式中的各種版面配置位移（CLS），涵蓋載入、字型、圖片與互動後跳動並附修正前後比較。 |
 | [`gestures`](skills/ui-design/gestures/SKILL.md) | 可自動選用 | 實作貼合手指操作且可隨時中斷的拖曳、滑動與抽屜手勢互動。 |
 | [`improve-animations`](skills/ui-design/improve-animations/SKILL.md) | 可自動選用 | 稽核整體動態設計，產生依優先順序排列的實作計畫。 |
+| [`interrupt-ui`](skills/ui-design/interrupt-ui/SKILL.md) | 可自動選用 | Make every animation interruptible — interrupt each one halfway, find the ones that jump, restart, ignore clicks, or block the page, and fix the cause. |
 | [`learn-taste`](skills/ui-design/learn-taste/SKILL.md) | 需明確指定 | 將對話中的介面設計修正整理成 DESIGN.md 或 lint 規則與原因。 |
 | [`mobile-native`](skills/ui-design/mobile-native/SKILL.md) | 可自動選用 | 改善手機網頁的觸控、視窗高度、安全區域與互動體驗。 |
 | [`pick-ui-library`](skills/ui-design/pick-ui-library/SKILL.md) | 需明確指定 | 依前端需求從上游作者整理的清單挑選 UI 函式庫。 |
