@@ -46,6 +46,7 @@ Preserve context-window hygiene and circuit breakers:
 - Use `diagnosing-bugs` to establish a tight reproduction loop on unexpected failures; stop after three failed fix attempts and re-evaluate assumptions.
 - Before completing an issue, verify you can state what changed, why, and what alternative was rejected without contradicting the spec or ADRs.
 - Use only the workflow the task earns; skip the full chain for small fixes or routine edits.
+- When running `retro` or tuning rules/skills, mark multi-change edits as `confounded` rather than attributing single-run wins; promote repeated mechanical mistakes to deterministic scripts or CI checks before adding prose.
 
 ## Antigravity Translation
 
