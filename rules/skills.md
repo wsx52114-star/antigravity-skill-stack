@@ -36,9 +36,9 @@ For a significant feature or architecture change, recommend this chain while wai
 
 Match other domains to their native loops:
 
-- **Frontend UI & motion** (`ask-emil`): `ui-prototype` → `pick-ui-library` / `animate` / `choreograph` / `gestures` / `animate-expo` → `break-ui` / `review-animations` / `mobile-native` / `animation-performance` → `learn-taste`.
+- **Frontend UI & motion** (`ask-emil`): `ui-prototype` → `pick-ui-library` / `animate` / `choreograph` / `gestures` / `animate-expo` → `break-ui` / `review-animations` / `mobile-native` / `animation-performance` / `fix-layout-shift` / `interrupt-ui` → `learn-taste`.
 - **Hardware & KiCad**: `kicad-schematic` → optional explicit `design-review` after locking parameters and hardware design notes (before layout/fabrication) → `kicad-pcb` → `kicad-release` (0 CLI ERC/DRC/unconnected/parity errors; use `doc-drift` for hardware-software interface project documentation).
-- **Security, drift & terminology**: `security-audit` (Guidance mode by default; in explicit Full audit mode, validate `coverage-ledger.json`/`findings.json` via `validate-coverage-ledger.cjs`/`validate-findings.cjs` and report `needs_validation` when OS-sandbox controls are missing), `doc-drift` (cold audit of `CONTEXT.md`/`GLOSSARY.md`, ADRs, specs, and interface project documentation), and `taiwan-term` (offline Taiwan.md snapshot scan enforcing project glossary).
+- **Security, drift & terminology**: `security-audit` (Guidance mode by default; Diff review for one change; in explicit Full audit mode, run `advise.cjs` and default to read-only Unit review, using Six-phase audit with `validate-coverage-ledger.cjs`/`validate-findings.cjs` only when requested or when sandbox reproduction/coverage ledgers are needed; enforce OS-sandbox and offline-toolchain boundaries and report `needs_validation` when required controls are missing), `doc-drift` (cold audit of `CONTEXT.md`/`GLOSSARY.md`, ADRs, specs, and interface project documentation), and `taiwan-term` (offline Taiwan.md snapshot scan enforcing project glossary).
 
 Preserve context-window hygiene and circuit breakers:
 

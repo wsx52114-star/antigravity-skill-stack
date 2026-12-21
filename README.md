@@ -61,7 +61,7 @@ bash ~/.agents/plugins/mount.sh
 | <img src="plugins/hardware/assets/logo.svg" width="20" height="20" alt="Hardware"> | [`hardware`](plugins/hardware/plugin.json) | 硬體開發（Hardware） | 開啟 | KiCad 電路圖、PCB 佈線與製造檔檢查（3） |
 | <img src="plugins/productivity/assets/logo.svg" width="20" height="20" alt="Productivity"> | [`productivity`](plugins/productivity/plugin.json) | 通用協作與生產力（Productivity） | 開啟 | 計畫壓力測試、設計冷讀、分道派工閘道、文件漂移稽核、對話交接、教學與提問輔助（11） |
 | <img src="plugins/language/assets/logo.svg" width="20" height="20" alt="Language"> | [`language`](plugins/language/plugin.json) | 台灣用語規範（Language） | 開啟 | 繁體中文與台灣技術用語離線檢查（1） |
-| <img src="plugins/ui-design/assets/logo.svg" width="20" height="20" alt="UI Design"> | [`ui-design`](plugins/ui-design/plugin.json) | Web 與介面設計（UI Design） | 關閉 | 網頁動態、手勢、Apple 介面規範與 Swift（21） |
+| <img src="plugins/ui-design/assets/logo.svg" width="20" height="20" alt="UI Design"> | [`ui-design`](plugins/ui-design/plugin.json) | Web 與介面設計（UI Design） | 關閉 | 網頁動態、手勢、Apple 介面規範與 Swift（22） |
 | <img src="plugins/security/assets/logo.svg" width="20" height="20" alt="Security"> | [`security`](plugins/security/plugin.json) | 資安稽核（Security） | 關閉 | 程式碼與 API 漏洞檢查流程（1） |
 | <img src="plugins/cli-offload/assets/logo.svg" width="20" height="20" alt="CLI Offload"> | [`cli-offload`](plugins/cli-offload/plugin.json) | 第三方模型協作（CLI Offload） | 關閉 | 將大型多檔實作、大範圍掃描與跨模型審查分流至本機 Claude CLI 或 Codex CLI（2） |
 | <img src="plugins/in-progress/assets/logo.svg" width="20" height="20" alt="In Progress"> | [`in-progress`](plugins/in-progress/plugin.json) | 上游開發中與雜項（In Progress & Misc） | 關閉 | 上游測試中工具、寫作流程與 TypeScript 輔助（11） |
@@ -76,7 +76,7 @@ bash ~/.agents/plugins/mount.sh
 | 資料夾 | 說明 |
 | --- | --- |
 | [`plugins/`](plugins/README.md) | 8 個可直接開關的領域套件設定（含 `plugin.json`、`assets/logo.svg` 圖示、選用專用規則，並以 `skills.json` 引用下方 `skills/`）。 |
-| [`skills/`](skills/) | 69 個技能的實際定義檔，依領域分類存放。 |
+| [`skills/`](skills/) | 70 個技能的實際定義檔，依領域分類存放。 |
 | [`rules/`](rules/) | 跨套件共用的基礎行為規範。 |
 | [`docs/`](docs/) | 各技能的補充參考文件。 |
 
@@ -128,7 +128,7 @@ bash ~/.agents/plugins/mount.sh
 | [`fix-layout-shift`](skills/ui-design/fix-layout-shift/SKILL.md) | 可自動選用 | 找出並修正應用程式中的各種版面配置位移（CLS），涵蓋載入、字型、圖片與互動後跳動並附修正前後比較。 |
 | [`gestures`](skills/ui-design/gestures/SKILL.md) | 可自動選用 | 實作貼合手指操作且可隨時中斷的拖曳、滑動與抽屜手勢互動。 |
 | [`improve-animations`](skills/ui-design/improve-animations/SKILL.md) | 可自動選用 | 稽核整體動態設計，產生依優先順序排列的實作計畫。 |
-| [`interrupt-ui`](skills/ui-design/interrupt-ui/SKILL.md) | 可自動選用 | Make every animation interruptible — interrupt each one halfway, find the ones that jump, restart, ignore clicks, or block the page, and fix the cause. |
+| [`interrupt-ui`](skills/ui-design/interrupt-ui/SKILL.md) | 可自動選用 | 在動畫進行到一半時中斷測試，找出跳動、重播、忽略點擊或阻擋頁面的問題並修正根因。 |
 | [`learn-taste`](skills/ui-design/learn-taste/SKILL.md) | 需明確指定 | 將對話中的介面設計修正整理成 DESIGN.md 或 lint 規則與原因。 |
 | [`mobile-native`](skills/ui-design/mobile-native/SKILL.md) | 可自動選用 | 改善手機網頁的觸控、視窗高度、安全區域與互動體驗。 |
 | [`pick-ui-library`](skills/ui-design/pick-ui-library/SKILL.md) | 需明確指定 | 依前端需求從上游作者整理的清單挑選 UI 函式庫。 |
