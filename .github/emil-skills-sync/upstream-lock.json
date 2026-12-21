@@ -1,7 +1,7 @@
 {
   "repository": "https://github.com/emilkowalski/skills",
-  "commit": "8660acef2380863cd8a6f40febd208e4f396d0d2",
-  "syncedAt": "2026-12-14T13:25:37.827Z",
+  "commit": "82d613b20ae1ef6e8c1951232d8f8edabf784f95",
+  "syncedAt": "2026-12-21T04:54:44.042Z",
   "files": [
     "LICENSE",
     "skills/animate-expo/RECIPES.md",
@@ -35,6 +35,7 @@
     "skills/remove-animations/SKILL.md",
     "skills/review-animations/SKILL.md",
     "skills/review-animations/STANDARDS.md",
+    "skills/ui-research/SKILL.md",
     "skills/write-swift/SKILL.md"
   ]
 }

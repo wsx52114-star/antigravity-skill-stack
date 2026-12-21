@@ -135,6 +135,7 @@ bash ~/.agents/plugins/mount.sh
 | [`remove-animations`](skills/ui-design/remove-animations/SKILL.md) | 可自動選用 | 移除多餘或干擾高頻操作的動畫並清理殘留程式碼。 |
 | [`review-animations`](skills/ui-design/review-animations/SKILL.md) | 需明確指定 | 依設計工程準則審查既有動畫與動態程式碼。 |
 | [`ui-prototype`](skills/ui-design/ui-prototype/SKILL.md) | 需明確指定 | 建立多種 UI 原型與切換器，等待使用者選定後再整合。 |
+| [`ui-research`](skills/ui-design/ui-research/SKILL.md) | 可自動選用 | Research a UI question before building — open the products, open-source components, and docs that solve it best, measure what they do (states, keyboard, motion, copy), and turn it into one recommendation with exact values for this project. |
 | [`write-swift`](skills/ui-design/write-swift/SKILL.md) | 可自動選用 | 撰寫與審查現代 Swift、並行模型、效能及測試。 |
 
 ### 硬體開發（Hardware）
