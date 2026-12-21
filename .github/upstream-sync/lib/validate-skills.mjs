@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { isExcludedUpstreamPath } from "./policy.mjs";
@@ -27,6 +28,70 @@ export function listFiles(root, directory = root, result = [], errors = null) {
     else if (entry.isFile()) result.push(toPosixPath(path.relative(root, fullPath)));
   }
   return result.sort();
+}
+
+const SCRIPT_REF_RE = /(?<![A-Za-z0-9_.\-\/])(?:<[^>\s]+>\/(?:([a-z0-9-]+)\/)?)?scripts\/([A-Za-z0-9_.\-]+\.(?:py|sh|cjs|mjs))(?![A-Za-z0-9_.\-\/])/g;
+
+function validateSkillScriptRefs(skillFiles, repoRoot, errors) {
+  const repoPrefix = `${repoRoot}${path.sep}`;
+  for (const file of skillFiles) {
+    const relative = toPosixPath(path.relative(repoRoot, file));
+    const skillDir = path.dirname(file);
+    const categoryDir = path.dirname(skillDir);
+    const content = readFileSync(file, "utf8");
+    const seen = new Set();
+    for (const match of content.matchAll(SCRIPT_REF_RE)) {
+      const [raw, sibling, scriptName] = match;
+      const target = sibling
+        ? path.resolve(categoryDir, sibling, "scripts", scriptName)
+        : path.resolve(skillDir, "scripts", scriptName);
+      if (seen.has(target)) continue;
+      seen.add(target);
+      if (target !== repoRoot && !target.startsWith(repoPrefix)) {
+        errors.push(`Skill script reference escapes repository root ('${raw}'): ${relative}`);
+        continue;
+      }
+      if (!existsSync(target) || !lstatSync(target).isFile()) {
+        errors.push(`Skill references missing script '${raw}': ${relative}`);
+      }
+    }
+  }
+}
+
+function validatePythonSyntax(repoRoot, repositoryFiles, errors) {
+  const pyFiles = repositoryFiles.filter((file) => file.startsWith("skills/") && file.endsWith(".py"));
+  if (pyFiles.length === 0) return;
+  const python = process.env.PYTHON ?? (process.platform === "win32" ? "python" : "python3");
+  const script = [
+    "import ast, json, pathlib, sys",
+    "root = pathlib.Path(sys.argv[1])",
+    "bad = []",
+    "for rel in json.load(sys.stdin):",
+    "    try:",
+    "        src = (root / rel).read_text(encoding='utf-8')",
+    "        ast.parse(src, filename=rel)",
+    "    except (SyntaxError, ValueError, UnicodeDecodeError, OSError) as exc:",
+    "        bad.append({'file': rel, 'error': str(exc)})",
+    "print(json.dumps(bad))",
+  ].join("\n");
+  const result = spawnSync(python, ["-B", "-c", script, repoRoot], {
+    input: JSON.stringify(pyFiles),
+    encoding: "utf8",
+  });
+  if (result.error || result.status !== 0) {
+    errors.push(`Python syntax validation failed: ${(result.error?.message ?? result.stderr ?? "").trim() || `exit ${result.status}`}`);
+    return;
+  }
+  let failures;
+  try {
+    failures = JSON.parse(result.stdout || "[]");
+  } catch (error) {
+    errors.push(`Python syntax validation returned invalid JSON: ${error.message}`);
+    return;
+  }
+  for (const item of failures) {
+    errors.push(`Python syntax error in ${item.file}: ${item.error}`);
+  }
 }
 
 export function validateSkillsAndLayout(repoRoot, policy, sources, repositoryFiles, errors) {
@@ -192,6 +257,9 @@ export function validateSkillsAndLayout(repoRoot, policy, sources, repositoryFil
       errors.push(`skills/${category}/README.md inventory does not match installed runtime skills (missing: ${missing.join(", ") || "none"}; extra: ${extra.join(", ") || "none"})`);
     }
   }
+
+  validateSkillScriptRefs(skillFiles, repoRoot, errors);
+  validatePythonSyntax(repoRoot, repositoryFiles, errors);
 
   return runtimeNames;
 }

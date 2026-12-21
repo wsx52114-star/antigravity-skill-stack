@@ -450,3 +450,34 @@ test("validator allows an empty harness directory but rejects nested runtime con
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("validator checks SKILL.md script references including sibling skills and Python syntax", () => {
+  const root = fixture({
+    repository: "https://github.com/mattpocock/skills",
+    commit: "a".repeat(40),
+    files: ["LICENSES/mattpocock-skills.LICENSE", "skills/software/tdd/SKILL.md"],
+  });
+  try {
+    write(
+      root,
+      "skills/language/taiwan-term/SKILL.md",
+      "---\nname: taiwan-term\ndescription: Audit Taiwan terminology.\n---\nRun `python <skill-dir>/scripts/audit_terms.py` and `python <lang-dir>/taiwan-term/scripts/build_snapshot.py`.\n",
+    );
+    const valid = spawnSync(process.execPath, [validator, root], { encoding: "utf8" });
+    assert.equal(valid.status, 0, valid.stderr);
+
+    write(
+      root,
+      "skills/language/taiwan-term/SKILL.md",
+      "---\nname: taiwan-term\ndescription: Audit Taiwan terminology.\n---\nRun `python <skill-dir>/scripts/missing.py` and `python <lang-dir>/other-skill/scripts/nope.py`.\n",
+    );
+    write(root, "skills/language/taiwan-term/scripts/audit_terms.py", "def broken(:\n");
+    const invalid = spawnSync(process.execPath, [validator, root], { encoding: "utf8" });
+    assert.equal(invalid.status, 1);
+    assert.match(invalid.stderr, /missing script '<skill-dir>\/scripts\/missing\.py'/);
+    assert.match(invalid.stderr, /missing script '<lang-dir>\/other-skill\/scripts\/nope\.py'/);
+    assert.match(invalid.stderr, /Python syntax error in skills\/language\/taiwan-term\/scripts\/audit_terms\.py/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
