@@ -2,7 +2,7 @@
 
 Read [`execution-modes.md`](../../kicad-schematic/references/execution-modes.md) first; this file covers its step 4. All routing, ground, and silkscreen rules in [`SKILL.md`](../SKILL.md) apply to copper drawn by the Agent.
 
-`board_report.py` and custom `pcbnew` scripts need the Python bundled with KiCad, which provides `pcbnew` (Windows: `C:\Program Files\KiCad\10.0\bin\python.exe`); `scripts/apply_routes.py` runs on any Python 3.10+. In Git Bash, set `MSYS_NO_PATHCONV=1` so net names such as `/5V` stay intact.
+`board_report.py`, `clearance_check.py`, and custom `pcbnew` scripts need the Python bundled with KiCad, which provides `pcbnew` (Windows: `C:\Program Files\KiCad\10.0\bin\python.exe`); `scripts/apply_routes.py` runs on any Python 3.10+. In Git Bash, set `MSYS_NO_PATHCONV=1` so net names such as `/5V` stay intact (and `MSYS2_ENV_CONV_EXCL` for env vars holding leading-slash net names).
 
 ## Choose the smallest edit
 
@@ -10,23 +10,27 @@ Read [`execution-modes.md`](../../kicad-schematic/references/execution-modes.md)
 | --- | --- |
 | A few tracks or vias | Write a JSON file of removals and additions and run `scripts/apply_routes.py`. |
 | New, moved, or swapped parts | A short `pcbnew` script for footprints and pad nets, then tracks as above. |
-| A congested area or a whole-board reroute | Route in stages, one net group at a time. Run DRC after each stage and keep a stage only if it is better than the one before. |
+| A congested area, whole-board reroute, or Delegated Design | Write a corridor/crossing table before routing, then build reproducibly from clean placement + route + pour scripts in stages, running DRC after each stage and keeping only improvements. |
 
 `apply_routes.py` refuses to overwrite an existing file, while the isolated workspace keeps exact basenames for `--schematic-parity`. So write its output to a temporary path (OS temp dir or a temp filename), verify it succeeded, then replace the workspace's `<Board>.kicad_pcb` with it and remove the temp file before running DRC and `--schematic-parity`.
 
-For a staged reroute:
+For a staged reroute or Delegated Design:
 
-1. Place parts and swap equivalent IC channels first. Untangling crossings there saves more vias than any router. A channel swap is a schematic item and needs to be on the change list.
-2. Give each side of a two-layer board a main job, so that at least one side keeps an unbroken ground pour under the signals.
-3. Route in this order: power trunks, fast or sensitive signals, remaining signals, static control lines.
-4. A grid search (A*) works for single nets. Block copper by the real clearance plus a small margin, and charge for vias and bends. Afterwards snap ends to pad and via centers and straighten pad exits, because raw search output leaves pads diagonally and in fragments.
-5. Compare with the baseline after each stage: track length, via count, largest ground pour, and narrowest power neck.
+1. Place parts and swap equivalent IC channels first. Untangling crossings there saves more vias than any router. A channel swap is a schematic item and needs user approval.
+2. **Plan a corridor and crossing table before routing:** Write a table (`net → layer → corridor → vias`) for congested zones and crossings over power/current loops before drawing copper. Note usable under-body channels (between large SMD pads, between IC pin rows, under raised components) and keep bottom SMD parts clear of front through-hole (THT) pads.
+3. Give each side of a two-layer board a main job, so that at least one side keeps an unbroken ground pour under the signals.
+4. Route in this order: power trunks, fast or sensitive signals, remaining signals, static control lines. During routing, apply a **strict staging `.kicad_dru`** with a tighter temporary LV-to-LV clearance (e.g., `0.20 mm` instead of a `0.10 mm` fab floor) to preserve fabrication and rework margin, then verify against both strict and production rules.
+5. A grid search (A*) works for single nets; for congested multi-net blocks, prefer negotiated congestion before sequential fallback. Block copper by the real `.kicad_dru` clearance plus a small margin, and charge for vias and bends. Afterwards snap ends to pad and via centers and straighten pad exits, because raw search output leaves pads diagonally and in fragments.
+6. **Verify connectivity before relying on ground pours (leaf-track ablation):** Close critical power/ground returns as tracks first; add ground pours and stitching vias, then trial-remove redundant small-signal ground leaf tracks only after confirming zone refill keeps `0` unconnected and unchanged ground pour piece count.
+7. Compare with the baseline after each stage: track length, via count, ground pour pieces/area, and narrowest power neck. When inspecting dense zones, render zoomed F/B plots with a coordinate grid and net labels; label view orientation explicitly (**top-view x-ray** for copper alignment vs. **mirrored back-side view** for silkscreen and 3D assembly).
 
 ## `pcbnew` pitfalls
 
+- **KiCad 10 size getters:** Pass a copper layer to `via.GetWidth(pcbnew.F_Cu)` and `pad.GetSize(pcbnew.F_Cu)`.
+- **Parallel runs & Windows modal dialogs:** Never load the same KiCad project directory from concurrent processes (project lock files fail or pop modal `wxLogError` boxes on Windows). Copy the project into a separate temp folder per parallel job (without `*.lck` or `*.kicad_prl`), and disable `wxLog` in headless Windows `pcbnew` scripts.
 - **New net:** add a `NETINFO_ITEM`, then assign it to **every** pad on that net, including the existing IC pad whose net was renamed.
 - **New footprint:** set its path to the symbol UUID from the exported netlist, or parity fails.
-- **Deleting:** collect items and delete them last. A Python reference to a deleted item crashes or returns garbage.
+- **Deleting:** collect items, delete them last, and keep removed objects referenced in a Python list until `Save()` finishes (early GC can corrupt board lists).
 - **Vertical bottom silkscreen:** turn off Keep Upright, or KiCad shows `270°` text reading top to bottom.
 - **Finish:** rebuild connectivity, refill zones, then save.
 - **Assembly order:** say so when a part sits between or under through-hole headers and must be soldered first.
@@ -43,11 +47,11 @@ On macOS and Linux, use KiCad's bundled Python the same way.
 
 Use `--ground` with a regex when the board has other ground names. Then:
 
-- Every changed net and footprint in the report is on the change list.
-- "Angles off 0/45/90" and "Pads or vias without a centred track end" are empty or explained.
-- Each SMD pad entered diagonally has no room for a straight exit.
-- `.kicad_pro` and `.kicad_dru` have an empty diff unless rule edits are on the approved change list.
-- For any edit touching mains or HV nets, verify measured HV clearance and creepage against the baseline. `board_report.py` does not measure clearance, creepage, or zone and board outline geometry; inspect those via DRC, `git diff`, and visual renders.
+- Every changed net and footprint in the report is on the change list (or within the Delegated Design boundary contract), and `Baseline invariants` shows outline, thickness, fixed parts, netlist/BOM/POS flags, and ground pour piece counts intact.
+- "Angles off 0/45/90", "Pads or vias without a centred track end", and "Mid-run / via width changes" are empty or explained.
+- Each SMD pad entered diagonally has no room for a straight exit, and any item in "Vias with drill touching/inside SMD pad" is either relocated or explicitly logged for plugged/capped-via fab notes.
+- `.kicad_pro` and `.kicad_dru` have an empty diff unless rule edits were approved (if `.kicad_dru` changed, pass `kicad-release/scripts/check_dru.py`).
+- For any edit touching mains or HV nets, run `scripts/clearance_check.py` (with the project voltage map) after refilling and saving zones to verify actual all-copper and exposed pad-to-pad clearances against the baseline; do not rely on DRC = 0 alone. Also inspect board outline and zone geometry via `git diff` and visual renders.
 - Run DRC once more on a copy with every ignored check in `.kicad_pro` enabled, and explain what appears.
 
 ## Learn from the user's GUI edits

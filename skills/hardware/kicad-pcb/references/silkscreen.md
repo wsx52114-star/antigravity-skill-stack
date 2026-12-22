@@ -6,9 +6,9 @@ Apply these rules when placing, editing, scripting, or reviewing `F.Silkscreen` 
 
 - **Reference designators for all soldered parts (including DNP):** Print a reference designator on silkscreen for every physically soldered component, including DNP parts.
 - **Values and part numbers on Fab only:** Keep component values and part numbers (MPN) on `F.Fab` / `B.Fab`, off silkscreen.
-- **Functional text for bare contacts and mechanical features:** Omit reference designators on bare contacts/terminals, test pads, mounting holes, and logos. Label contacts and test points with functional text instead (e.g., `W`, `V`, `U`, `SCL SDA`, `G T R 5`).
-- **Visible polarity and orientation marks:** Place orientation markers outside the component body so they remain visible after assembly: IC pin-1 mark, diode cathode mark, and electrolytic capacitor `+` mark.
-- **Board markings in clear space:** Place board name, revision, and date in open space, away from component placement zones.
+- **Functional text for bare contacts and mechanical features:** Omit reference designators on bare contacts/terminals, test pads, mounting holes, and logos. Label contacts and test points with functional text instead (e.g., `W`, `V`, `U`, `SCL SDA`, `G T R 5`, `L N H`), and **verify every functional pin label pin-by-pin against actual PCB pad net names** so interface labels (`TX`/`RX`, `SDA`/`SCL`, polarity) are never printed swapped.
+- **Visible polarity and orientation marks:** Place orientation markers outside the component body so they remain visible after assembly: IC pin-1 mark, diode cathode mark, and electrolytic capacitor `+` mark. When a tall or lying part will cover smaller parts' polarity marks after assembly, note in the design notes to verify those polarities before installing the taller part.
+- **Board markings and safety warnings in clear space:** Place board name, revision, and date in open space, away from component placement zones. For prototype or non-isolated boards sharing an outline with a production board, print a clear revision and test-limit warning (e.g., `LV/ISOLATED ONLY`) to prevent accidental mains connection. After copying a revision or flipping parts, audit board-level silkscreen graphics and text for leftover markings from the old side.
 
 ## 2. Typography
 
@@ -39,7 +39,7 @@ Apply these rules when placing, editing, scripting, or reviewing `F.Silkscreen` 
 | Pad / solder mask opening | `0.05 mm` (recommend `0.15 mm` when fab permits) |
 | Other silkscreen (refdes, outlines) | `0.05 mm` |
 | Board edge | `0.25 mm` |
-| Via | Avoid where possible; tented vias are acceptable, untented (exposed) vias are prohibited |
+| Via | Never overlap a via **drill hole** (drilling cuts text even on tented vias); untented vias are prohibited; overlapping only the tented annular ring is acceptable when unavoidable |
 
 ## 6. Verification
 

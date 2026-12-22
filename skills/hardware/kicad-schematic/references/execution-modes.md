@@ -1,23 +1,24 @@
 # Execution Modes: Who Applies a KiCad Change
 
-The user chooses who edits `.kicad_sch` and `.kicad_pcb`. Every change starts from the same **change list**; the mode decides who applies it.
+The user chooses who edits `.kicad_sch` and `.kicad_pcb`. Manual and Auto start from the same **change list**; **Delegated Design** starts from user-locked **immutable boundaries** for clean-sheet layout or major re-placement.
 
 | Mode | The user says, for example | Agent writes to |
 | --- | --- | --- |
 | **Manual (GUI)** (default) | 「我自己改」, "give me the list" | Nothing. Hand over the change list, stop, then check the files the user saves. |
-| **Auto (Agent)** | 「你幫我改」, 「Agent 執行」, "apply it" | An isolated workspace only (Git worktree branch, or whole-project temp copy). The original project changes only after the user reviews the result and says yes to merge-back. |
+| **Auto (Agent)** | 「你幫我改」, 「Agent 執行」, "apply it" | An isolated workspace only (Git worktree branch, or whole-project temp copy) for the approved change list. Original project changes only after user review and explicit yes. |
+| **Delegated Design** | 「授權設計」, 「你從頭重佈」, "redesign freely within these bounds" | An isolated workspace only. User locks immutable boundaries (circuit/netlist, fixed parts/connectors/holes, outline, stackup, clearance/thermal/pour rules); agent decides movable placement, routing, pours, and silkscreen autonomously and delivers one complete review package. Write-back still requires explicit yes. |
 
 ## Choose the mode
 
-1. Write the change list: item number, reference or net, current state → new state (coordinates, layer, width, angle, value), and the reason. Mark schematic and PCB items separately.
-2. Use the mode named in the current request, or a standing `KiCad execution mode:` line in the project's hardware design notes (added only when the user asks for one). If neither exists, show the list and ask one question: Manual (GUI) or Auto (Agent). If the mode is still unspecified or the question goes unanswered, default to **Manual (GUI)**.
-3. The choice covers that change list and that task. A new item, a wider scope, or a different fix goes back to the user as an addition to the list. The next task starts again at step 2.
+1. For targeted edits (**Manual** / **Auto**), write the change list: item number, reference or net, current state → new state (coordinates, layer, width, angle, value), and the reason, marking schematic and PCB items separately. For **Delegated Design**, write the **immutable boundary contract** instead (locked netlist/parts/outline/fixed coordinates/rules, plus what the agent may decide freely) and confirm it before starting.
+2. Use the mode named in the current request, or a standing `KiCad execution mode:` line in the project's hardware design notes (added only when the user asks for one). If neither exists, show the list (or boundary contract) and ask one question: Manual (GUI), Auto (Agent), or Delegated Design. If unspecified or unanswered, default to **Manual (GUI)**.
+3. The choice covers that change list or boundary contract for that task. A new item, a wider scope, or any change to an immutable boundary goes back to the user for approval. The next task starts again at step 2.
 
-Auto (Agent) never edits the original `.kicad_sch` / `.kicad_pcb` directly and never merges or writes back without the user's explicit approval after review. Each of these needs its own explicit yes, never bundled into Auto: merging or writing back to the original project, `manufacturing/<rev>/` exports, board outline, mounting holes, external connectors, layer count or via spans, `0 Ω` jumpers, edits touching mains or high-voltage (HV) nets (include a measured clearance and creepage comparison against the baseline), changes to `.kicad_pro` or `.kicad_dru` rules, and deleting archives, user files, or Git branches.
+Auto (Agent) and Delegated Design never edit the original `.kicad_sch` / `.kicad_pcb` directly and never merge or write back without the user's explicit approval after review. Each of these needs its own explicit yes, never bundled into Auto or Delegated Design: merging or writing back to the original project, `manufacturing/<rev>/` exports, board outline, mounting holes, external connectors, layer count or via spans, `0 Ω` jumpers, edits touching mains or high-voltage (HV) nets (include a measured clearance comparison against the baseline), changes to `.kicad_pro` or `.kicad_dru` rules, and deleting archives, user files, or Git branches.
 
-`.kicad_pro` and `.kicad_dru` must show an empty diff unless rule changes are explicitly listed on the approved change list. Never silently loosen Netclasses, clearances, creepage, or `ignored_checks` to make DRC pass.
+`.kicad_pro` and `.kicad_dru` must show an empty diff unless rule changes are explicitly approved. Close KiCad GUI before editing `.kicad_pro` or `.kicad_dru` so an open session does not overwrite rules or clear `netclass_assignments`. Never silently loosen Netclasses, clearances, creepage, or `ignored_checks` to make DRC pass.
 
-## Auto (Agent) run
+## Auto (Agent) and Delegated Design run
 
 Do the steps in order. Each one is done only when its check holds.
 
@@ -47,7 +48,7 @@ Follow [`agent-schematic-edit.md`](agent-schematic-edit.md). Check: ERC is 0 and
 
 ### 4. PCB items
 
-Follow [`agent-pcb-edit.md`](../../kicad-pcb/references/agent-pcb-edit.md). Refill zones and save on the workspace. Check: 0 DRC errors, 0 unconnected, 0 parity, `board_report.py --baseline` shows only listed changes, and `.kicad_pro` and `.kicad_dru` have an empty diff unless rule changes are on the approved change list. For edits touching mains or HV nets, compare measured clearance and creepage against the baseline.
+Follow [`agent-pcb-edit.md`](../../kicad-pcb/references/agent-pcb-edit.md). Refill zones and save on the workspace. Check: 0 DRC errors, 0 unconnected, 0 parity, `board_report.py --baseline` matches the approved change list (or confirms immutable boundaries held in Delegated Design), and `.kicad_pro` and `.kicad_dru` have an empty diff unless rule changes were approved (if `.kicad_dru` changed, pass `kicad-release/scripts/check_dru.py`). For edits touching mains or HV nets, compare measured copper clearances against the baseline with `kicad-pcb/scripts/clearance_check.py`.
 
 ### 5. Look at it
 
@@ -59,14 +60,14 @@ Commit only the intended design files: `.kicad_sch`, `.kicad_pcb`, `.kicad_pro`,
 
 ### 7. Stop for user review (always)
 
-Give the user the worktree path (or temp-copy path), the branch name, the ERC/DRC/parity counts, the semantic diff (`board_report.py` / `netlist_diff.py`), and the rendered images. A raw `git diff` is noisy on refilled zone polygons, so lead with the semantic diff. Keep the workspace until the user decides. Nothing below happens without an explicit yes.
+For major revisions, Delegated Design, or edits touching mains/HV nets, run an **independent read-only audit** (a fresh checker who did not author the edits) verifying rule completeness, measured HV clearances, invariants, and accepted trade-offs before presenting the package. Give the user the worktree path (or temp-copy path), the branch name, the ERC/DRC/parity counts, the semantic diff (`board_report.py` / `netlist_diff.py`), the explicit list of trade-offs accepted, and the rendered images (or interactive visual diff). A raw `git diff` is noisy on refilled zone polygons, so lead with the semantic diff. Keep the workspace until the user decides. Nothing below happens without an explicit yes.
 
 ### 8. Merge-back (only after explicit approval)
 
 Before touching the original project:
 
 - Compare the project files with the step 1 hashes and, in a Git project, confirm the base branch `HEAD` still equals the baseline SHA and the working tree is clean. If anything moved, the user has newer work: stop and redo the change on that version.
-- If `~<name>.kicad_sch.lck` or `~<name>.kicad_pcb.lck` exists, the file is open in KiCad. Ask the user to close that editor; never kill KiCad.
+- If `~<name>.kicad_sch.lck`, `~<name>.kicad_pcb.lck`, or the project editor is open in KiCad (especially when writing `.kicad_pro` or `.kicad_dru`), ask the user to close KiCad first; never kill KiCad.
 - **Never 3-way merge `.kicad_sch` or `.kicad_pcb`.** UUIDs, S-expressions, and zone fills corrupt or silently lose edits.
 
 Then, by path:

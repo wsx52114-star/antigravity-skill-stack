@@ -10,7 +10,7 @@ Applies across five project gates: schematic completion, post-PCB sync, routing 
 ## Write and Export Approval Gate
 
 - **Read-only CLI audits** (`sch erc`, `pcb drc --refill-zones` without `--save-board`, writing JSON reports to OS temp directories) may run directly.
-- **Mutating operations** (`--save-board`, working-copy trial deletions of tracks/vias, and writing or overwriting `manufacturing/<rev>/` deliverables) require explicit user confirmation of the target revision and backup first. The user's choice of **Auto (Agent)** mode (`kicad-schematic` `references/execution-modes.md`) authorizes isolated worktree/copy edits for the listed items only; merging or writing back to the original project and `manufacturing/<rev>/` exports each require a separate explicit user yes.
+- **Mutating operations** (`--save-board`, working-copy trial deletions of tracks/vias, and writing or overwriting `manufacturing/<rev>/` deliverables) require explicit user confirmation of the target revision and backup first. The user's choice of **Auto (Agent)** or **Delegated Design** mode (`kicad-schematic` `references/execution-modes.md`) authorizes isolated worktree/copy edits within the approved scope only; merging or writing back to the original project and `manufacturing/<rev>/` exports each require a separate explicit user yes.
 
 ## 1. Five Sign-Off Checkpoints
 
@@ -42,9 +42,11 @@ kicad-cli sch erc --severity-all --format json -o "${TMPDIR:-/tmp}/erc.json" Boa
 kicad-cli pcb drc --all-track-errors --severity-all --schematic-parity --refill-zones --format json -o "${TMPDIR:-/tmp}/drc.json" Board.kicad_pcb
 ```
 
-- **Saving refilled zones:** `--refill-zones` refills zones in memory during DRC. Only add `--save-board` (valid only alongside `--refill-zones`) after explicit user confirmation of the target revision and backup.
+- **Saving refilled zones and catching stale fills:** `--refill-zones` refills zones in memory during DRC. When auditing a board saved from KiCad GUI, compare DRC **without** `--refill-zones` against **with** `--refill-zones` to catch stale saved copper fills. Only add `--save-board` (valid only alongside `--refill-zones`) after explicit user confirmation of the target revision and backup.
+- **Parallel CLI isolation and strict/unmasked runs:** When running multiple `kicad-cli` checks in parallel (standard DRC, all-`ignore`-switched-to-`warning` DRC, optional stricter-LV staging `.kicad_dru`, and ERC), copy the project into a separate temp directory per job without `*.lck` or `*.kicad_prl` to avoid lock conflicts.
+- **Validate `.kicad_dru` after every edit:** A single bad rule, invalid expression, or UTF-8 BOM silently disables the entire `.kicad_dru` file with exit code `0`. Run `scripts/check_dru.py Board.kicad_pcb` (adds a canary rule in an isolated temp copy, verifies KiCad triggers it, and checks that all referenced net names exist on the board).
 - **Audit `erc.json`:** Verify zero errors across `sheets[].violations`; review every warning and `ignored_checks` entry and document approved exceptions.
-- **Audit `drc.json`:** Verify zero error-level items across `violations`, `unconnected_items`, and `schematic_parity`, and audit remaining warnings and `ignored_checks`. Confirm `min_silk_clearance >= 0.05 mm` in `.kicad_pro` (when `0`, KiCad DRC skips silkscreen-to-silkscreen collisions—perform an explicit bounding-box clearance check plus visual inspection).
+- **Audit `drc.json`:** Verify zero error-level items across `violations`, `unconnected_items`, and `schematic_parity`, and audit remaining warnings and `ignored_checks`. Treat **499 violations** in any category as likely KiCad truncation—fix or narrow before trusting counts. On mains/HV boards, KiCad zone-to-zone DRC is incomplete, so also run `<skills-dir>/kicad-pcb/scripts/clearance_check.py` on a zone-refilled board. Confirm `min_silk_clearance >= 0.05 mm` in `.kicad_pro` (when `0`, KiCad DRC skips silkscreen-to-silkscreen collisions—perform an explicit bounding-box clearance check plus visual inspection).
 
 ## 3. Unconnected Items and Dangling Object Cleanup
 
@@ -72,10 +74,10 @@ New-Item -ItemType Directory -Force -Path "$out/gerber" | Out-Null
 
 ### Pre-Release Audit and Sign-Off Summary
 
-For a new board, reconcile the approved hardware design notes with the KiCad stackup, fabrication drawing, outline, copper and drill outputs, and fabricator order settings. Inspect each drill span against the approved subset in `kicad-pcb` `references/new-board-planning.md`. Confirm stackup ID, finished thickness, copper weights, critical tolerances, panel requirements, quantity, and quote revision; obtain user approval for any substitution before fabrication.
+For a new board, reconcile the approved hardware design notes with the KiCad stackup, fabrication drawing, outline, copper and drill outputs, and fabricator order settings. Inspect each drill span against the approved subset in `kicad-pcb` `references/new-board-planning.md`. Confirm stackup ID, finished thickness, copper weights, critical tolerances, panel requirements, quantity, and quote revision; verify fab minimum solder-mask bridge (whenever `solder_mask_bridge` is ignored), milling vs. V-cut capability (whenever copper approaches the board edge), and physical component ratings (voltage, pin-pitch fit, fuse breaking voltage, inductor saturation current); obtain user approval for any substitution before fabrication.
 
 Record the sign-off summary in the project's hardware design notes (`DESIGN_NOTES.md` or `.agents/docs/hardware-design-notes.md`), including routing trade-offs identified before write-back:
 - **Target revision and checked files:** Production vs. prototype identity and `.kicad_sch`, `.kicad_pcb`, `.kicad_pro`, `.kicad_dru` paths.
 - **Gate counts:** `ERC Errors`, `DRC Errors`, `Unconnected Items`, `Schematic Parity Issues` (all `0`), plus documented rationales for retained warnings or `ignored_checks`.
-- **Geometry and cross-document parity:** Confirmation against `kicad-pcb` Section 2 & `references/silkscreen.md` (routing angles, pad/via centering, power/Kelvin/ground continuity, HV spacing, silkscreen clearance & front/mirrored-back inspection), schematic-PCB-BOM-POS alignment for any low-voltage `0 Ω` jumpers or DNP edits, and documented rationales for intentional exceptions.
+- **Geometry and cross-document parity:** Confirmation against `kicad-pcb` Section 2, `references/hv-and-mains.md` (when applicable), and `references/silkscreen.md` (routing angles, pad/via centering, power/Kelvin/ground continuity, measured HV spacing, silkscreen pin-label accuracy, drill-hole clearance & front/mirrored-back inspection), schematic-PCB-BOM-POS alignment (BOM count equals POS count, pure contacts/test points excluded from BOM+POS, mounting holes excluded from POS, flipped parts updated, and via-in-pad plugging/risk noted), and documented rationales for intentional exceptions.
 - **Exported deliverables:** Generated Gerber, drill, BOM, and POS paths with origin, unit, and DNP settings.
