@@ -11,7 +11,9 @@ Run with the Python bundled with KiCad (it provides pcbnew), for example:
 from __future__ import annotations
 
 import argparse
+import ctypes
 import math
+import os
 import re
 import sys
 from collections import Counter, defaultdict
@@ -20,6 +22,28 @@ try:
     import pcbnew
 except ImportError as error:
     raise SystemExit(f"error: {error}; run with KiCad's bundled Python (e.g. C:/Program Files/KiCad/10.0/bin/python.exe)")
+
+
+def _quiet_wx_log() -> None:
+    """Disable wxLogError modal dialogs on Windows headless pcbnew runs."""
+    if sys.platform != "win32":
+        return
+    try:
+        base = os.path.dirname(sys.executable)
+        for name in os.listdir(base):
+            if name.lower().startswith("wxbase") and name.lower().endswith(".dll"):
+                dll = ctypes.WinDLL(os.path.join(base, name))
+                fn = getattr(dll, "?EnableLogging@wxLog@@SA_N_N@Z", None)
+                if fn is not None:
+                    fn.restype = ctypes.c_bool
+                    fn.argtypes = [ctypes.c_bool]
+                    fn(False)
+                    return
+    except Exception:
+        return
+
+
+_quiet_wx_log()
 
 VIA_TYPES = {
     value: label
@@ -81,8 +105,11 @@ class Board:
         self.diagonal: list[str] = []
         self.uncentred: list[str] = []
         self.near: list[str] = []
+        self.via_in_pad: list[str] = []
+        self.width_changes: list[str] = []
         self.check_pads(via_gap)
         self.check_vias()
+        self.check_width_runs()
 
     def describe(self, track) -> str:
         layer = self.board.GetLayerName(track.GetLayer())
@@ -131,10 +158,58 @@ class Board:
 
     def check_via_gap(self, pad, name, via_gap: float) -> None:
         layer = pad.GetLayerSet().CuStack()[0]
+        mask_exp = max(0, self.board.GetDesignSettings().m_SolderMaskExpansion)
+        shape = pad.GetEffectiveShape(layer)
         for via in self.vias:
             reach = int(via.GetWidth(layer) / 2 + via_gap * 1e6)
-            if pad.GetEffectiveShape(layer).Collide(via.GetPosition(), reach):
+            if shape.Collide(via.GetPosition(), reach):
                 self.near.append(f"{name} {via.GetNetname()} via {xy(via.GetPosition())}")
+            drill_r = int(via.GetDrillValue() / 2 + mask_exp)
+            if shape.Collide(via.GetPosition(), drill_r):
+                filled = getattr(via, "GetPrimaryDrillFilledFlag", lambda: False)()
+                capped = getattr(via, "GetPrimaryDrillCappedFlag", lambda: False)()
+                state = "filled/capped" if (filled or capped) else "unplugged"
+                self.via_in_pad.append(f"{name} ({pad.GetNetname()}) <- {via.GetNetname()} via {xy(via.GetPosition())} [{state}]")
+
+    def check_width_runs(self) -> None:
+        pads_by_net: dict[str, list] = defaultdict(list)
+        for fp in self.board.GetFootprints():
+            for pad in fp.Pads():
+                if pad.GetNetname():
+                    pads_by_net[pad.GetNetname()].append((pad, f"{fp.GetReference()}.{pad.GetNumber()}"))
+        tracks_by_net: dict[str, list] = defaultdict(list)
+        vias_by_net: dict[str, set[tuple[int, int]]] = defaultdict(set)
+        for track in self.tracks:
+            if track.GetNetname():
+                tracks_by_net[track.GetNetname()].append(track)
+        for via in self.vias:
+            if via.GetNetname():
+                pos = via.GetPosition()
+                vias_by_net[via.GetNetname()].add((pos.x, pos.y))
+
+        for net, tracks in sorted(tracks_by_net.items()):
+            viapos = vias_by_net[net]
+            nodes: dict[tuple[tuple[int, int], object], list] = defaultdict(list)
+            for tr in tracks:
+                for end in (tr.GetStart(), tr.GetEnd()):
+                    pt = (end.x, end.y)
+                    key = (pt, "V") if pt in viapos else (pt, tr.GetLayer())
+                    nodes[key].append(tr)
+            for (pt, loc), segs in sorted(nodes.items()):
+                ws = sorted({mm(t.GetWidth()) for t in segs})
+                if len(ws) < 2:
+                    continue
+                vec = pcbnew.VECTOR2I(pt[0], pt[1])
+                on_pad = any(
+                    (loc == "V" or pad.IsOnLayer(loc)) and pad.HitTest(vec)
+                    for pad, _ in pads_by_net[net]
+                )
+                if on_pad:
+                    continue
+                kind = "via" if loc == "V" else "mid-track"
+                if len(segs) > 2:
+                    kind += "/branch"
+                self.width_changes.append(f"{net} {kind} ({mm(pt[0])}, {mm(pt[1])}): {ws} mm")
 
     def check_vias(self) -> None:
         by_net_layer: dict[tuple[int, int], list] = defaultdict(list)
@@ -155,7 +230,7 @@ class Board:
                     self.uncentred.append(f"via {via.GetNetname()} {xy(via_pos)} {self.board.GetLayerName(layer)}")
         self.uncentred = sorted(set(self.uncentred))
 
-    def zones(self) -> dict[tuple[str, str], tuple[float, int]]:
+    def zones(self) -> dict[tuple[str, str], tuple[float, float, int]]:
         pieces: dict[tuple[str, str], list[float]] = defaultdict(list)
         for zone in self.board.Zones():
             if zone.GetIsRuleArea():
@@ -166,7 +241,40 @@ class Board:
                     area = abs(fill.Outline(i).Area())
                     area -= sum(abs(fill.Hole(i, j).Area()) for j in range(fill.HoleCount(i)))
                     pieces[zone.GetNetname(), self.board.GetLayerName(layer)].append(area / 1e12)
-        return {key: (round(max(areas), 1), len(areas)) for key, areas in pieces.items()}
+        return {
+            key: (round(sum(areas), 1), round(max(areas), 1), len(areas))
+            for key, areas in pieces.items()
+        }
+
+    def outline(self) -> list[tuple]:
+        edges = []
+        for drawing in self.board.GetDrawings():
+            if drawing.GetLayer() != pcbnew.Edge_Cuts:
+                continue
+            ends = sorted([xy(drawing.GetStart()), xy(drawing.GetEnd())])
+            edges.append((drawing.GetShape(), ends[0], ends[1]))
+        return sorted(edges)
+
+    def thickness_mm(self) -> float:
+        return mm(self.board.GetDesignSettings().GetBoardThickness())
+
+    def part_specs(self) -> dict[str, tuple]:
+        result = {}
+        items = list(self.board.GetFootprints())
+        counts = Counter(item.GetReference() for item in items)
+        for item in items:
+            ref = item.GetReference()
+            key = f"{ref}#{item.m_Uuid.AsString()[:8]}" if counts[ref] > 1 else ref
+            pads = tuple(sorted((p.GetNumber(), p.GetNetname()) for p in item.Pads() if p.IsOnCopperLayer()))
+            result[key] = (
+                item.GetValue(),
+                item.GetFPIDAsString(),
+                item.IsDNP(),
+                item.IsExcludedFromBOM(),
+                item.IsExcludedFromPosFiles(),
+                pads,
+            )
+        return result
 
     def footprints(self) -> dict[str, tuple]:
         result = {}
@@ -214,9 +322,11 @@ class Board:
             "THT pad exits axial / diagonal": f"{self.exits['THT', 'axial']} / {self.exits['THT', 'diagonal']}",
             "angles off 0/45/90": len(self.odd),
             "uncentred pad or via ends": len(self.uncentred),
+            "mid-run width changes": len(self.width_changes),
             "segments under 0.2 mm": len(self.short),
             "vias close to SMD pads": len(self.near),
-            "largest fill mm2, pieces": dict(sorted(self.zones().items())),
+            "vias with drill in SMD pad": len(self.via_in_pad),
+            "pours total/max mm2, pieces": dict(sorted(self.zones().items())),
         }
 
 
@@ -257,11 +367,13 @@ def main() -> int:
     parser.add_argument("--net", action="append", default=[], help="print length, vias and widths of this net (repeatable)")
     parser.add_argument("--pair", action="append", default=[], help="matching parts of two channels, e.g. IC1=IC2 (repeatable)")
     parser.add_argument("--ground", default=r"(?:^|/)(GND|AGND|DGND|PGND)", help="regex naming the ground nets")
+    parser.add_argument("--fixed", default=r"^(?:H|J)\d+$", help="regex for fixed mechanical/connector refs checked against baseline")
     parser.add_argument("--via-gap", type=float, default=0.2, help="via-to-SMD-pad edge gap to report, mm")
     parser.add_argument("--limit", type=int, default=40, help="rows per list")
     args = parser.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
     ground = re.compile(args.ground)
+    fixed_re = re.compile(args.fixed)
     new = Board(args.board, ground, args.via_gap)
     old = Board(args.baseline, ground, args.via_gap) if args.baseline else None
 
@@ -283,12 +395,33 @@ def main() -> int:
         channel_report(new, args.pair)
     listing("Angles off 0/45/90", new.odd, args.limit)
     listing("Pads or vias without a centred track end", new.uncentred, args.limit)
+    listing("Mid-run / via width changes (away from a pad)", new.width_changes, args.limit)
     listing("SMD pads entered diagonally", sorted(set(new.diagonal)), args.limit)
     listing(f"Vias within {args.via_gap} mm of an SMD pad", new.near, args.limit)
+    listing("Vias with drill touching/inside SMD pad (wicking/plug check)", sorted(set(new.via_in_pad)), args.limit)
     if not old:
         return 0
 
     was, now = old.footprints(), new.footprints()
+    moved_fixed = [
+        f"{ref}: {was.get(ref)[:3]} -> {now.get(ref)[:3]}"
+        for ref in sorted(set(was) | set(now))
+        if fixed_re.search(ref) and (was.get(ref)[:3] if ref in was else None) != (now.get(ref)[:3] if ref in now else None)
+    ]
+    old_specs, new_specs = old.part_specs(), new.part_specs()
+    spec_diffs = [ref for ref in sorted(set(old_specs) | set(new_specs)) if old_specs.get(ref) != new_specs.get(ref)]
+    old_z, new_z = old.zones(), new.zones()
+    pour_splits = [
+        f"{net}@{lay}: {old_z.get((net, lay), (0, 0, 0))[2]} -> {new_z[(net, lay)][2]} pieces"
+        for (net, lay) in sorted(new_z)
+        if ground.search(net) and new_z[(net, lay)][2] > old_z.get((net, lay), (0, 0, 0))[2]
+    ]
+    print("\nBaseline invariants:")
+    print(f"  outline identical: {old.outline() == new.outline()} | thickness mm: {old.thickness_mm()} -> {new.thickness_mm()}")
+    print(f"  fixed parts ({args.fixed}) moved: {len(moved_fixed)}" + (f" -> {', '.join(moved_fixed[:10])}" if moved_fixed else ""))
+    print(f"  parts with changed value/footprint/DNP/BOM/POS/pad-nets: {len(spec_diffs)}" + (f" -> {', '.join(spec_diffs[:15])}" if spec_diffs else ""))
+    print(f"  ground pour piece count increased: {len(pour_splits)}" + (f" -> {', '.join(pour_splits)}" if pour_splits else " (OK)"))
+
     moved = [f"{ref}: {was.get(ref)} -> {now.get(ref)}" for ref in sorted(set(was) | set(now)) if was.get(ref) != now.get(ref)]
     listing("Footprints changed (position, angle, side, footprint, value, DNP)", moved, args.limit)
     changes = defaultdict(list)

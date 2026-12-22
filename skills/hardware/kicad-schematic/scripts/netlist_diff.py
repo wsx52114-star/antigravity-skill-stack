@@ -62,6 +62,7 @@ def read(cli: str, schematic: Path, folder: Path) -> tuple[dict, dict]:
             "mpn": fields.get("MPN", ""),
             "dnp": "dnp" in flags,
             "excluded from BOM": "exclude_from_bom" in flags,
+            "excluded from POS": "exclude_from_pos_files" in flags,
             "excluded from board": "exclude_from_board" in flags,
         }
     nets = {
