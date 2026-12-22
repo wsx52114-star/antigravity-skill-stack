@@ -1,7 +1,7 @@
 {
   "repository": "https://github.com/mattpocock/skills",
-  "commit": "dc4eb4d7e5e8c7a6720fb10d7823984ad11b49bf",
-  "syncedAt": "2026-12-14T13:25:42.486Z",
+  "commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+  "syncedAt": "2026-12-21T04:54:24.686Z",
   "files": [
     "LICENSES/mattpocock-skills.LICENSE",
     "docs/agents/triage-labels.md",
@@ -33,7 +33,7 @@
     "docs/productivity/wait-what.md",
     "docs/productivity/writing-for-agents.md",
     "skills/in-progress/README.md",
-    "skills/in-progress/chief-of-staff/SKILL.md",
+    "skills/in-progress/ea/SKILL.md",
     "skills/in-progress/loop-me/SKILL.md",
     "skills/in-progress/perfect-docs/SKILL.md",
     "skills/in-progress/perfect-docs/examples.md",
@@ -56,7 +56,6 @@
     "skills/misc/README.md",
     "skills/misc/migrate-to-shoehorn/SKILL.md",
     "skills/misc/scaffold-exercises/SKILL.md",
-    "skills/misc/setup-pre-commit/SKILL.md",
     "skills/productivity/grill-me/SKILL.md",
     "skills/productivity/grilling/SKILL.md",
     "skills/productivity/handoff/SKILL.md",
