@@ -135,6 +135,7 @@ bash ~/.agents/plugins/mount.sh
 | [`remove-animations`](skills/ui-design/remove-animations/SKILL.md) | 可自動選用 | 移除多餘或干擾高頻操作的動畫並清理殘留程式碼。 |
 | [`review-animations`](skills/ui-design/review-animations/SKILL.md) | 需明確指定 | 依設計工程準則審查既有動畫與動態程式碼。 |
 | [`ui-prototype`](skills/ui-design/ui-prototype/SKILL.md) | 需明確指定 | 建立多種 UI 原型與切換器，等待使用者選定後再整合。 |
+| [`ui-research`](skills/ui-design/ui-research/SKILL.md) | 可自動選用 | Research a UI question before building — open the products, open-source components, and docs that solve it best, measure what they do (states, keyboard, motion, copy), and turn it into one recommendation with exact values for this project. |
 | [`write-swift`](skills/ui-design/write-swift/SKILL.md) | 可自動選用 | 撰寫與審查現代 Swift、並行模型、效能及測試。 |
 
 ### 硬體開發（Hardware）
@@ -174,7 +175,6 @@ bash ~/.agents/plugins/mount.sh
 | --- | --- | --- |
 | [`migrate-to-shoehorn`](skills/misc/migrate-to-shoehorn/SKILL.md) | 可自動選用 | 將 TypeScript 測試的 `as` assertions 遷移到 `@total-typescript/shoehorn`。 |
 | [`scaffold-exercises`](skills/misc/scaffold-exercises/SKILL.md) | 可自動選用 | 建立包含 sections、problems、solutions 與 explainers 的練習結構。 |
-| [`setup-pre-commit`](skills/misc/setup-pre-commit/SKILL.md) | 可自動選用 | 設定 Husky、lint-staged、Prettier、type check 與 commit-time tests。 |
 
 ### 通用協作與生產力（Productivity）
 
@@ -198,7 +198,7 @@ bash ~/.agents/plugins/mount.sh
 
 | 關鍵字 | 觸發方式 | 用途 |
 | --- | --- | --- |
-| [`chief-of-staff`](skills/in-progress/chief-of-staff/SKILL.md) | 需明確指定 | 協調子 agents 與排程，在單一 session 中推進長期目標。 |
+| [`ea`](skills/in-progress/ea/SKILL.md) | 需明確指定 | Your executive assistant: hand it anything, it remembers what it learns, and you never manage its context. |
 | [`loop-me`](skills/in-progress/loop-me/SKILL.md) | 需明確指定 | 針對想建立的 workflows 進行規格訪談。 |
 | [`perfect-docs`](skills/in-progress/perfect-docs/SKILL.md) | 需明確指定 | 規劃函式庫文件站的理想架構與品質標準，涵蓋快速上手、指南、參考、程式碼範例核對與連結檢查。 |
 | [`setup-ts-deep-modules`](skills/in-progress/setup-ts-deep-modules/SKILL.md) | 需明確指定 | 為 TypeScript repository 設定 dependency-cruiser 與 deep module 邊界。 |

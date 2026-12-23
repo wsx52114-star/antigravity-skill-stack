@@ -21,6 +21,7 @@ Each skill includes its upstream MIT license and supporting references.
 - [interrupt-ui](./interrupt-ui/SKILL.md): Make every animation interruptible — interrupt each one halfway, find the ones that jump, restart, ignore clicks, or block the page, and fix the cause.
 - [mobile-native](./mobile-native/SKILL.md): Make mobile web interactions feel native.
 - [remove-animations](./remove-animations/SKILL.md): Find the animations an interface doesn't need and remove them — motion on keyboard actions, high-frequency surfaces, functional data, and decoration with no purpose — then clean up what they leave behind.
+- [ui-research](./ui-research/SKILL.md): Research a UI question before building — open the products, open-source components, and docs that solve it best, measure what they do (states, keyboard, motion, copy), and turn it into one recommendation with exact values for this project.
 - [write-swift](./write-swift/SKILL.md): Write and review modern Swift, concurrency, and tests.
 
 ## User-invoked
