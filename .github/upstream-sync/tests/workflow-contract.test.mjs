@@ -70,8 +70,24 @@ test("sync workflow uses least-privilege permissions", () => {
   assert.equal((unified.match(/contents: write/g) ?? []).length, 1);
 });
 
-test("validation workflow uses read-only repository permissions", () => {
+function extractJob(workflowText, jobName) {
+  const marker = `\n  ${jobName}:\n`;
+  const start = workflowText.indexOf(marker);
+  assert.ok(start > 0, `Missing job '${jobName}'`);
+  const afterStart = start + marker.length;
+  const nextMatch = workflowText.slice(afterStart).match(/\n  [a-z0-9-]+:\n/);
+  return nextMatch ? workflowText.slice(start, afterStart + nextMatch.index) : workflowText.slice(start);
+}
+
+test("validation workflow uses read-only repository permissions and audits Taiwan terminology on Linux", () => {
   assert.match(validation, /permissions:\s*\n\s+contents: read/);
   assert.match(validation, /runs-on: windows-latest/);
   assert.match(validation, /upstream-sync\/validate\.mjs/);
+  const linuxValidationJob = extractJob(validation, "validate");
+  const linuxJobHeader = linuxValidationJob.slice(0, linuxValidationJob.indexOf("\n    steps:\n"));
+  assert.doesNotMatch(linuxJobHeader, /^\s+(?:if|continue-on-error):/m);
+  assert.match(
+    linuxValidationJob,
+    /\n      - name: Audit Taiwan terminology\n        run: python3 skills\/language\/taiwan-term\/scripts\/audit_terms\.py --mode detection --exclude "\.github\/upstream-sync\/tests\/taiwan-terminology\.test\.mjs" --fail-on any(?:\n\s*\n      - name:|\n*$)/,
+  );
 });

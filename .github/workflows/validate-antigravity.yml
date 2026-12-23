@@ -33,6 +33,9 @@ jobs:
       - name: Validate direct Agent home layout
         run: node .github/upstream-sync/validate.mjs
 
+      - name: Audit Taiwan terminology
+        run: python3 skills/language/taiwan-term/scripts/audit_terms.py --mode detection --exclude ".github/upstream-sync/tests/taiwan-terminology.test.mjs" --fail-on any
+
   validate-windows:
     runs-on: windows-latest
     steps:

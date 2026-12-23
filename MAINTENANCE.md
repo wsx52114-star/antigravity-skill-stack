@@ -127,13 +127,13 @@ agy plugin validate plugins/in-progress --strict
 
 > 註：`ui-design` 內的上游 `emil-design-eng/SKILL.md` 與 `write-swift/SKILL.md` 超過 24,000 bytes 上限，Antigravity 實測僅會載入前 24,000 bytes（`only the first 24000 are loaded`）；為保留上游原貌不手動截斷，對 `plugins/ui-design` 執行非 strict 驗證（回報 2 項預期 warning、0 error）即可。
 
-#### 台灣用語檢查（新增或修改中文文件後執行）
+#### 台灣用語檢查（CI 自動檢查，新增或修改中文文件後亦可於本機執行）
 
 ```bash
-python skills/language/taiwan-term/scripts/audit_terms.py --mode detection
+python skills/language/taiwan-term/scripts/audit_terms.py --mode detection --exclude ".github/upstream-sync/tests/taiwan-terminology.test.mjs" --fail-on any
 ```
 
-> 驗收標準：除測試 fixture（`taiwan-terminology.test.mjs`）刻意包含的測試詞外，專案自有文件與規則在 `--mode detection` 下須為 0 筆誤用（詞庫快照 `terminology.snapshot.json` 預設已自動排除）。
+> 驗收標準：CI（`validate-antigravity.yml` 的 Linux `validate` 工作）已強制執行上述檢查（本儲存庫採比 `taiwan-term/SKILL.md` 一般專案預設 `--fail-on a` 更嚴格的 `--fail-on any`，涵蓋 A、B 兩級規則；Windows UTF-8 與路徑行為由 `taiwan-terminology.test.mjs` 驗證）。除測試 fixture（`taiwan-terminology.test.mjs`）外，Git 追蹤中的 UTF-8 文字檔在 `--mode detection` 規則下須為 0 筆命中（詞庫快照 `terminology.snapshot.json` 預設已自動排除）。
 
 ### 4. 換行政策注意事項
 
