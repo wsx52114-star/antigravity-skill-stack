@@ -58,6 +58,27 @@ function validateSkillScriptRefs(skillFiles, repoRoot, errors) {
   }
 }
 
+const UPSTREAM_MANAGED_SKILLS = ["skills/ui-design/", "skills/security/", "skills/productivity/i-have-adhd/"];
+
+function validateProjectReferenceLinks(skillFiles, repoRoot, policy, errors) {
+  const owned = policy.projectOwned ?? [];
+  for (const file of skillFiles) {
+    const relative = toPosixPath(path.relative(repoRoot, file));
+    if (!owned.some((prefix) => relative.startsWith(prefix))) continue;
+    if (UPSTREAM_MANAGED_SKILLS.some((prefix) => relative.startsWith(prefix))) continue;
+    for (const [, link] of readFileSync(file, "utf8").matchAll(/\]\(([^)\s]+)[^)]*\)/g)) {
+      const linkPath = link.split("#")[0];
+      if (/^(?:https?|mailto):/i.test(linkPath) || !/(?:^|\/)references\//.test(linkPath)) continue;
+      const target = path.resolve(path.dirname(file), linkPath);
+      if (!target.startsWith(`${repoRoot}${path.sep}`)) {
+        errors.push(`Skill reference link escapes repository root ('${link}'): ${relative}`);
+      } else if (!existsSync(target) || !lstatSync(target).isFile()) {
+        errors.push(`Skill references missing file '${link}': ${relative}`);
+      }
+    }
+  }
+}
+
 function validatePythonSyntax(repoRoot, repositoryFiles, errors) {
   const pyFiles = repositoryFiles.filter((file) => file.startsWith("skills/") && file.endsWith(".py"));
   if (pyFiles.length === 0) return;
@@ -259,6 +280,7 @@ export function validateSkillsAndLayout(repoRoot, policy, sources, repositoryFil
   }
 
   validateSkillScriptRefs(skillFiles, repoRoot, errors);
+  validateProjectReferenceLinks(skillFiles, repoRoot, policy, errors);
   validatePythonSyntax(repoRoot, repositoryFiles, errors);
 
   return runtimeNames;

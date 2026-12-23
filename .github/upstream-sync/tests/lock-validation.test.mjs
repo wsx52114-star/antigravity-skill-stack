@@ -451,6 +451,30 @@ test("validator allows an empty harness directory but rejects nested runtime con
   }
 });
 
+test("validator checks reference links only in project-owned skills", () => {
+  const root = fixture({
+    repository: "https://github.com/mattpocock/skills",
+    commit: "a".repeat(40),
+    files: ["LICENSES/mattpocock-skills.LICENSE", "skills/software/tdd/SKILL.md"],
+  });
+  const skill = "---\nname: taiwan-term\ndescription: Audit Taiwan terminology.\n---\n";
+  try {
+    write(root, "skills/software/tdd/SKILL.md", "---\nname: tdd\ndescription: Test.\n---\n[x](references/missing.md)\n");
+    write(root, "skills/language/taiwan-term/references/guide.md");
+    write(root, "skills/language/taiwan-term/SKILL.md", `${skill}[g](references/guide.md#top) [w](https://example.com/references/x.md)\n`);
+    const valid = spawnSync(process.execPath, [validator, root], { encoding: "utf8" });
+    assert.equal(valid.status, 0, valid.stderr);
+
+    write(root, "skills/language/taiwan-term/SKILL.md", `${skill}[m](references/missing.md)\n`);
+    const invalid = spawnSync(process.execPath, [validator, root], { encoding: "utf8" });
+    assert.equal(invalid.status, 1);
+    assert.match(invalid.stderr, /missing file 'references\/missing\.md': skills\/language\/taiwan-term\/SKILL\.md/);
+    assert.doesNotMatch(invalid.stderr, /skills\/software\/tdd/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("validator checks SKILL.md script references including sibling skills and Python syntax", () => {
   const root = fixture({
     repository: "https://github.com/mattpocock/skills",
