@@ -86,7 +86,9 @@ def off_grid_angle(track) -> bool:
 
 
 class Board:
-    def __init__(self, path: str, ground: re.Pattern[str], via_gap: float):
+    def __init__(
+        self, path: str, ground: re.Pattern[str], via_gap: float, silk_height: float, silk_stroke: float
+    ):
         self.board = pcbnew.LoadBoard(path)
         items = list(self.board.GetTracks())
         self.vias = [t for t in items if t.Type() == pcbnew.PCB_VIA_T]
@@ -110,6 +112,37 @@ class Board:
         self.check_pads(via_gap)
         self.check_vias()
         self.check_width_runs()
+        self.silkscreen: list[str] = []
+        self.check_silkscreen(silk_height, silk_stroke)
+
+    def check_silkscreen(self, height_mm: float, stroke_mm: float) -> None:
+        """Side, drawn reading angle and size of visible RefDes text (references/silkscreen.md)."""
+        silk_layers = {pcbnew.F_SilkS, pcbnew.B_SilkS}
+        expected_silk = {pcbnew.F_Cu: pcbnew.F_SilkS, pcbnew.B_Cu: pcbnew.B_SilkS}
+        for fp in self.board.GetFootprints():
+            ref_item = fp.Reference()
+            if ref_item is None or not ref_item.IsVisible():
+                continue
+            layer_id = ref_item.GetLayer()
+            if layer_id not in silk_layers:
+                continue
+            layer = self.board.GetLayerName(layer_id)
+            name = f"{fp.GetReference()} {layer}"
+            expected = expected_silk.get(fp.GetLayer())
+            if expected is not None and layer_id != expected:
+                self.silkscreen.append(f"{name}: wrong side, expected {self.board.GetLayerName(expected)}")
+            draw_rot = getattr(ref_item, "GetDrawRotation", None)
+            raw_angle = draw_rot().AsDegrees() if draw_rot is not None else ref_item.GetTextAngleDegrees()
+            angle = raw_angle % 360
+            allowed = (0, 90) if layer_id == pcbnew.F_SilkS else (0, 270)
+            if all(min(abs(angle - a), 360 - abs(angle - a)) > 0.5 for a in allowed):
+                self.silkscreen.append(f"{name}: angle {angle:g}, allowed {allowed[0]} or {allowed[1]}")
+            raw_stroke = ref_item.GetTextThickness() or getattr(ref_item, "GetEffectiveTextPenWidth", lambda: 0)()
+            height, stroke = mm(ref_item.GetTextHeight()), mm(raw_stroke)
+            if abs(height - height_mm) > 0.01 or abs(stroke - stroke_mm) > 0.01:
+                self.silkscreen.append(
+                    f"{name}: size/stroke {height:g}/{stroke:g} mm, expected {height_mm:g}/{stroke_mm:g}"
+                )
 
     def describe(self, track) -> str:
         layer = self.board.GetLayerName(track.GetLayer())
@@ -326,6 +359,7 @@ class Board:
             "segments under 0.2 mm": len(self.short),
             "vias close to SMD pads": len(self.near),
             "vias with drill in SMD pad": len(self.via_in_pad),
+            "silkscreen refdes issues": len(self.silkscreen),
             "pours total/max mm2, pieces": dict(sorted(self.zones().items())),
         }
 
@@ -369,13 +403,16 @@ def main() -> int:
     parser.add_argument("--ground", default=r"(?:^|/)(GND|AGND|DGND|PGND)", help="regex naming the ground nets")
     parser.add_argument("--fixed", default=r"^(?:H|J)\d+$", help="regex for fixed mechanical/connector refs checked against baseline")
     parser.add_argument("--via-gap", type=float, default=0.2, help="via-to-SMD-pad edge gap to report, mm")
+    parser.add_argument("--silk-height", type=float, default=0.6, help="expected RefDes text height, mm")
+    parser.add_argument("--silk-stroke", type=float, default=0.1, help="expected RefDes text stroke, mm")
     parser.add_argument("--limit", type=int, default=40, help="rows per list")
     args = parser.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
     ground = re.compile(args.ground)
     fixed_re = re.compile(args.fixed)
-    new = Board(args.board, ground, args.via_gap)
-    old = Board(args.baseline, ground, args.via_gap) if args.baseline else None
+    silk = (args.silk_height, args.silk_stroke)
+    new = Board(args.board, ground, args.via_gap, *silk)
+    old = Board(args.baseline, ground, args.via_gap, *silk) if args.baseline else None
 
     before = old.summary() if old else {}
     for key, value in new.summary().items():
@@ -399,6 +436,7 @@ def main() -> int:
     listing("SMD pads entered diagonally", sorted(set(new.diagonal)), args.limit)
     listing(f"Vias within {args.via_gap} mm of an SMD pad", new.near, args.limit)
     listing("Vias with drill touching/inside SMD pad (wicking/plug check)", sorted(set(new.via_in_pad)), args.limit)
+    listing("Silkscreen refdes issues (side, angle, size/stroke)", new.silkscreen, args.limit)
     if not old:
         return 0
 

@@ -45,6 +45,7 @@ kicad-cli pcb drc --all-track-errors --severity-all --schematic-parity --refill-
 - **Saving refilled zones and catching stale fills:** `--refill-zones` refills zones in memory during DRC. When auditing a board saved from KiCad GUI, compare DRC **without** `--refill-zones` against **with** `--refill-zones` to catch stale saved copper fills. Only add `--save-board` (valid only alongside `--refill-zones`) after explicit user confirmation of the target revision and backup.
 - **Parallel CLI isolation and strict/unmasked runs:** When running multiple `kicad-cli` checks in parallel (standard DRC, all-`ignore`-switched-to-`warning` DRC, optional stricter-LV staging `.kicad_dru`, and ERC), copy the project into a separate temp directory per job without `*.lck` or `*.kicad_prl` to avoid lock conflicts.
 - **Validate `.kicad_dru` after every edit:** A single bad rule, invalid expression, or UTF-8 BOM silently disables the entire `.kicad_dru` file with exit code `0`. Run `scripts/check_dru.py Board.kicad_pcb` (adds a canary rule in an isolated temp copy, verifies KiCad triggers it, and checks that all referenced net names exist on the board).
+- **Gate the reports:** Run `scripts/audit_reports.py --erc erc.json --drc drc.json` (`--format json` available). It exits `1` on active errors, unconnected items, parity issues, or a category reaching 499, and lists exclusions and `ignored_checks`; the review of warnings and rationales below still applies.
 - **Audit `erc.json`:** Verify zero errors across `sheets[].violations`; review every warning and `ignored_checks` entry and document approved exceptions.
 - **Audit `drc.json`:** Verify zero error-level items across `violations`, `unconnected_items`, and `schematic_parity`, and audit remaining warnings and `ignored_checks`. Treat **499 violations** in any category as likely KiCad truncation—fix or narrow before trusting counts. On mains/HV boards, KiCad zone-to-zone DRC is incomplete, so also run `<skills-dir>/kicad-pcb/scripts/clearance_check.py` on a zone-refilled board. Confirm `min_silk_clearance >= 0.05 mm` in `.kicad_pro` (when `0`, KiCad DRC skips silkscreen-to-silkscreen collisions—perform an explicit bounding-box clearance check plus visual inspection).
 
@@ -71,6 +72,8 @@ New-Item -ItemType Directory -Force -Path "$out/gerber" | Out-Null
 & $cli pcb export pos --format csv --units mm --use-drill-file-origin --exclude-dnp -o "$out/Board-pos.csv" 'Board.kicad_pcb'
 & $cli sch export bom --exclude-dnp -o "$out/Board-bom.csv" 'Board.kicad_sch'
 ```
+
+Compare the exported reference sets with `scripts/check_bom_pos.py --bom "$out/Board-bom.csv" --pos "$out/Board-pos.csv"`; declare intentional differences with `--bom-only-re` / `--pos-only-re` (whole-reference match, e.g. `H\d+` for mounting holes). Ranges such as `R1-R4` are not expanded.
 
 ### Pre-Release Audit and Sign-Off Summary
 

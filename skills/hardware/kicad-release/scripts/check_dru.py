@@ -21,7 +21,9 @@ Exit code 0: valid and canary (plus all probes) triggered. 1: failure. 2: tool/i
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import json
+import math
 import re
 import shutil
 import subprocess
@@ -125,17 +127,51 @@ def board_has_copper(pcb_text: str) -> bool:
     return bool(re.search(r"\((?:segment|arc|via|pad)\b", pcb_text))
 
 
+def _balanced_block(text: str, start: int) -> str:
+    """Return the balanced S-expression slice starting at '(' index `start`."""
+    depth = 0
+    in_quote = False
+    escape = False
+    for i in range(start, len(text)):
+        ch = text[i]
+        if in_quote:
+            if escape:
+                escape = False
+            elif ch == "\\":
+                escape = True
+            elif ch == '"':
+                in_quote = False
+        elif ch == '"':
+            in_quote = True
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return text[start : i + 1]
+    return text[start:]
+
+
 def probe_origin(pcb_text: str) -> tuple[float, float]:
     """Return a copper-free point 10 mm outside the board outline so existing copper never masks probes."""
     xs: list[float] = []
     ys: list[float] = []
-    for block in re.finditer(r"\(gr_(?:line|arc|rect|poly)\b[^)]*(?:\([^)]*\)[^)]*)*\)", pcb_text):
-        chunk = block.group(0)
-        if '"Edge.Cuts"' not in chunk:
+    for match in re.finditer(r"\(gr_(?:line|arc|rect|poly|circle|curve)\b", pcb_text):
+        chunk = _balanced_block(pcb_text, match.start())
+        if not re.search(r'\(layer\s+"Edge\.Cuts"\)', chunk):
             continue
-        for match in re.finditer(r"\((?:start|end|mid|xy)\s+(-?[\d.]+)\s+(-?[\d.]+)\)", chunk):
-            xs.append(float(match.group(1)))
-            ys.append(float(match.group(2)))
+        if chunk.startswith("(gr_circle"):
+            c = re.search(r"\(center\s+(-?[\d.]+)\s+(-?[\d.]+)\)", chunk)
+            e = re.search(r"\(end\s+(-?[\d.]+)\s+(-?[\d.]+)\)", chunk)
+            if c and e:
+                cx, cy = float(c.group(1)), float(c.group(2))
+                r = math.hypot(float(e.group(1)) - cx, float(e.group(2)) - cy)
+                xs.append(cx - r)
+                ys.append(cy - r)
+            continue
+        for pt in re.finditer(r"\((?:start|end|mid|xy)\s+(-?[\d.]+)\s+(-?[\d.]+)\)", chunk):
+            xs.append(float(pt.group(1)))
+            ys.append(float(pt.group(2)))
     if not xs:
         for match in re.finditer(
             r"^\t\(footprint\b.*?\n\t\t\(at\s+(-?[\d.]+)\s+(-?[\d.]+)",
@@ -178,6 +214,19 @@ def referenced_nets(condition: str) -> set[str]:
         if match.group(1):
             found.add(match.group(1))
     return found
+
+
+def matching_nets(pattern: str, known_nets: set[str]) -> set[str]:
+    """Expand a KiCad 10 NetName literal: `*`/`?` wildcards match case-insensitively."""
+    if "*" not in pattern and "?" not in pattern:
+        return {pattern} & known_nets
+    # KiCad has no [...] classes, so keep '[' literal for fnmatch.
+    glob = pattern.lower().replace("[", "[[]")
+    return {n for n in known_nets if fnmatch.fnmatchcase(n.lower(), glob)}
+
+
+def missing_referenced_nets(patterns: set[str], known_nets: set[str]) -> list[str]:
+    return sorted(p for p in patterns if not matching_nets(p, known_nets))
 
 
 def copy_project(board: Path, dru: Path, dest: Path, dru_text: str) -> Path:
@@ -282,7 +331,7 @@ def main() -> int:
     edge_covers_pad = False
     for rule in rules:
         cond = " ".join(rule["conditions"])
-        missing = sorted(n for n in referenced_nets(cond) if n not in known_nets)
+        missing = missing_referenced_nets(referenced_nets(cond), known_nets)
         if missing:
             errors.append(f"rule '{rule['name']}' references unknown board net(s): {', '.join(missing)}")
         if "edge_clearance" in rule["constraints"]:
@@ -295,7 +344,8 @@ def main() -> int:
             if "Type == 'Zone'" in cond:
                 zone_only_rules.append(rule["name"])
             else:
-                non_zone_nets.update(referenced_nets(cond))
+                for pattern in referenced_nets(cond):
+                    non_zone_nets.update(matching_nets(pattern, known_nets))
 
     if edge_rules_track_via and not edge_covers_pad:
         warnings.append(
@@ -304,7 +354,9 @@ def main() -> int:
 
     for rule in rules:
         if rule["name"] in zone_only_rules:
-            cond_nets = referenced_nets(" ".join(rule["conditions"]))
+            cond_nets: set[str] = set()
+            for pattern in referenced_nets(" ".join(rule["conditions"])):
+                cond_nets.update(matching_nets(pattern, known_nets) or {pattern})
             uncovered = sorted(n for n in cond_nets if n not in non_zone_nets)
             if uncovered:
                 warnings.append(

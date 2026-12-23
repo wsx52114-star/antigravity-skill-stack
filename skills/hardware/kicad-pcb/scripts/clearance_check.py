@@ -23,7 +23,8 @@ Voltage JSON format (all fields optional; zero eval):
     "states": [{"/HV": 311, "/VCC": 15}]
   }
 
-Exit code 0: clean (or no --target given). 1: one or more pairs below --target. 2: input error.
+Exit code 0: clean (or no --target given). 1: one or more pairs below --target. 2: input error,
+or (with --target) a voltage-file net missing from the board or an empty zone fill.
 """
 
 from __future__ import annotations
@@ -74,8 +75,16 @@ _quiet_wx_log()
 M = 1e6  # nm per mm
 
 
+VOLTAGE_KEYS = {"default_v", "domains", "nets", "states"}
+
+
 class VoltageModel:
     def __init__(self, data: dict):
+        if not isinstance(data, dict):
+            raise ValueError("voltage file root must be a JSON object")
+        unknown_keys = sorted(set(data) - VOLTAGE_KEYS)
+        if unknown_keys:
+            raise ValueError(f"unknown top-level key(s) in voltage file: {', '.join(unknown_keys)}")
         self.default_v = float(data.get("default_v", 0.0))
         self.domains: dict[str, tuple[float, float]] = {}
         for dom, bounds in data.get("domains", {}).items():
@@ -109,6 +118,8 @@ class VoltageModel:
             if not isinstance(state, dict):
                 raise ValueError("each entry in 'states' must be a {net: voltage} object")
             self.states.append({str(k): float(v) for k, v in state.items()})
+        if not self.known_nets():
+            raise ValueError("voltage file defines no nets or states")
 
     def known_nets(self) -> set[str]:
         found = set(self.nets.keys())
@@ -413,13 +424,27 @@ def main() -> int:
     else:
         layer_ids = all_copper
 
+    missing: list[str] = []
     if vmodel is not None:
         board_net_names = {str(n) for n in board.GetNetsByName().keys()}
         missing = sorted(n for n in vmodel.known_nets() if n not in board_net_names)
-        if missing:
+        if missing and args.target is None:
             print(f"WARN: voltage file net(s) not found on board: {', '.join(missing)}")
 
     items, unfilled_zones = collect_items(board, layer_ids)
+    if args.target is not None and (missing or unfilled_zones):
+        if missing:
+            print(
+                f"error: voltage file net(s) not found on board: {', '.join(missing)} "
+                "(fix the net names in the voltages JSON)",
+                file=sys.stderr,
+            )
+        if unfilled_zones:
+            print(
+                f"error: empty zone fill(s): {', '.join(unfilled_zones)} (refill & save zones, then rerun)",
+                file=sys.stderr,
+            )
+        return 2
     if unfilled_zones:
         print(
             "WARN: empty zone fill(s) found (refill & save zones before trusting zone clearances): "
@@ -445,6 +470,7 @@ def main() -> int:
         return dv_cache[key]
 
     results = []
+    evaluated_pairs = 0
     for lname, group in by_layer.items():
         n = len(group)
         for i in range(n):
@@ -456,6 +482,7 @@ def main() -> int:
                     continue
                 if vmodel is not None and pair_dv(a["net"], b["net"]) < args.min_dv:
                     continue
+                evaluated_pairs += 1
                 bb = b["bb"]
                 if (
                     ba[0] > bb[2] + search_lim
@@ -508,6 +535,12 @@ def main() -> int:
         print(f"  ... {len(shown_exp) - args.limit} more")
 
     if args.target is not None:
+        if vmodel is not None and args.min_dv > 0 and evaluated_pairs == 0:
+            print(
+                f"error: no copper pairs met --min-dv {args.min_dv:g} V (check voltage map and board nets)",
+                file=sys.stderr,
+            )
+            return 2
         failures = [r for r in best_all.values() if r[0] < args.target - args.tol]
         if failures:
             print(f"\nFAIL: {len(failures)} net-pair/layer combination(s) below target {args.target:g} mm (tol {args.tol:g} mm)")
