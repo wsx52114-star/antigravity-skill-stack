@@ -18,6 +18,7 @@ Read this reference before configuring rules, routing, or auditing any board car
 ## 3. Measure Actual Copper Beyond DRC
 
 - **DRC = 0 is necessary, not sufficient:** KiCad 10 zone-to-zone DRC is incomplete (empirical tests catch only a subset of zone-to-zone pairs) and single-category violations can truncate at **499**. Refill zones (`--refill-zones --save-board` on an isolated copy) and run [`clearance_check.py`](../scripts/clearance_check.py) with the board's voltage map to measure exact same-layer distances across all tracks, arcs, vias, pads, and filled zones—reporting both **all-copper** and **exposed copper (pad / untented via)** minimums.
+- **Compare revisions:** Add `--baseline Old.kicad_pcb [--max-regression 0]` to catch lost HV/mains corridor margin that DRC = 0 still accepts.
 
 ## 4. Safety Boundaries and Physical Clearance Checks
 

@@ -15,7 +15,8 @@ The user chooses per task: **Manual (GUI)** (default), **Auto (Agent)** (approve
 | Script | Purpose | Run with |
 | --- | --- | --- |
 | [`board_report.py`](kicad-pcb/scripts/board_report.py) | Measure a board, check width uniformity/via-in-pad/pours, compare baseline invariants, and compare repeated channels (read-only) | KiCad's bundled Python |
-| [`clearance_check.py`](kicad-pcb/scripts/clearance_check.py) | Measure exact same-layer copper-to-copper and exposed pad-to-pad clearances by voltage difference (read-only) | KiCad's bundled Python |
+| [`clearance_check.py`](kicad-pcb/scripts/clearance_check.py) | Measure exact same-layer copper-to-copper and exposed pad-to-pad clearances by voltage difference, with `--baseline` regression comparison (read-only) | KiCad's bundled Python |
+| [`routing_audit.py`](kicad-pcb/scripts/routing_audit.py) | Audit track ends, corners, short segments, and SMD pad exits; `--baseline` diffs routing patterns (read-only) | KiCad's bundled Python |
 | [`apply_routes.py`](kicad-pcb/scripts/apply_routes.py) | Apply a JSON list of track and via changes to a new file | Python 3.10+ |
 | [`netlist_diff.py`](kicad-schematic/scripts/netlist_diff.py) | Show electrical differences between two schematics | Python 3.10+ and `kicad-cli` |
 | [`check_dru.py`](kicad-release/scripts/check_dru.py) | Verify `.kicad_dru` has no BOM/syntax error, matches board nets, and triggers an active KiCad 10 DRC canary | Python 3.10+ and `kicad-cli` |
