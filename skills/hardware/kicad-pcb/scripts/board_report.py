@@ -23,6 +23,8 @@ try:
 except ImportError as error:
     raise SystemExit(f"error: {error}; run with KiCad's bundled Python (e.g. C:/Program Files/KiCad/10.0/bin/python.exe)")
 
+from routing_audit import Copper
+
 
 def _quiet_wx_log() -> None:
     """Disable wxLogError modal dialogs on Windows headless pcbnew runs."""
@@ -57,7 +59,6 @@ VIA_TYPES = {
 }
 
 TOL = 2_000  # nm: endpoint and coordinate tolerance
-SHORT = 200_000  # nm: segments below this are listed as fragments
 
 
 def mm(value: float) -> float:
@@ -102,7 +103,11 @@ class Board:
             self.widths[net][mm(track.GetWidth())] += track.GetLength() / 1e6
         self.via_count = Counter(v.GetNetname() for v in self.vias)
         self.odd = [self.describe(t) for t in self.tracks if off_grid_angle(t)]
-        self.short = [self.describe(t) for t in self.tracks if t.GetLength() < SHORT]
+        short = Copper(self.board).short_segments()
+        self.slivers, self.fragments = (
+            [f"{s['net']} {s['layer']} {tuple(s['start'])}->{tuple(s['end'])}" for s in short[category]]
+            for category in ("micro_slivers", "free_space_fragments")
+        )
         self.exits: Counter = Counter()
         self.diagonal: list[str] = []
         self.uncentred: list[str] = []
@@ -356,7 +361,8 @@ class Board:
             "angles off 0/45/90": len(self.odd),
             "uncentred pad or via ends": len(self.uncentred),
             "mid-run width changes": len(self.width_changes),
-            "segments under 0.2 mm": len(self.short),
+            "micro-slivers under 0.05 mm": len(self.slivers),
+            "free-space fragments under 0.2 mm": len(self.fragments),
             "vias close to SMD pads": len(self.near),
             "vias with drill in SMD pad": len(self.via_in_pad),
             "silkscreen refdes issues": len(self.silkscreen),
@@ -431,6 +437,8 @@ def main() -> int:
     if args.pair:
         channel_report(new, args.pair)
     listing("Angles off 0/45/90", new.odd, args.limit)
+    listing("Micro-slivers under 0.05 mm", new.slivers, args.limit)
+    listing("Free-space fragments under 0.2 mm", new.fragments, args.limit)
     listing("Pads or vias without a centred track end", new.uncentred, args.limit)
     listing("Mid-run / via width changes (away from a pad)", new.width_changes, args.limit)
     listing("SMD pads entered diagonally", sorted(set(new.diagonal)), args.limit)

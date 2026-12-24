@@ -23,8 +23,12 @@ Voltage JSON format (all fields optional; zero eval):
     "states": [{"/HV": 311, "/VCC": 15}]
   }
 
-Exit code 0: clean (or no --target given). 1: one or more pairs below --target. 2: input error,
-or (with --target) a voltage-file net missing from the board or an empty zone fill.
+With --baseline OLD.kicad_pcb, also report per net-pair/layer clearance regressions and
+improvements; --max-regression MM fails on an all-copper decrease larger than MM (plus --tol).
+
+Exit code 0: clean (or no --target / --max-regression given). 1: one or more pairs below --target or
+regressed beyond --max-regression. 2: input error, or (with --target or --max-regression) a
+voltage-file net missing from a board or an empty zone fill.
 """
 
 from __future__ import annotations
@@ -382,45 +386,27 @@ def collect_items(board, layer_ids: list[int]) -> tuple[list[dict], list[str]]:
     return items, unfilled_zones
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("board", type=Path, help="path to .kicad_pcb (zones read as saved)")
-    parser.add_argument("--voltages", type=Path, help="JSON file describing net voltages / domains / states")
-    parser.add_argument("--min-dv", type=float, default=50.0, help="minimum peak voltage difference to check (V)")
-    parser.add_argument("--target", type=float, help="minimum required clearance in mm (exit 1 if any pair is below)")
-    parser.add_argument("--tol", type=float, default=0.001, help="polygonization tolerance in mm for --target check (default: 0.001)")
-    parser.add_argument("--report-below", type=float, help="print pairs closer than this mm (default: max(target, 1.0))")
-    parser.add_argument("--exposed-below", type=float, default=1.5, help="print exposed pad/via pairs closer than this mm")
-    parser.add_argument("--layers", help="comma-separated copper layer names (default: all board copper layers)")
-    parser.add_argument("--limit", type=int, default=40, help="maximum rows to print per section")
-    args = parser.parse_args()
-    sys.stdout.reconfigure(encoding="utf-8")
-    sys.stderr.reconfigure(encoding="utf-8")
+def analyze_board(
+    board_path: Path,
+    layer_filter: str | None,
+    vmodel: VoltageModel | None,
+    min_dv: float,
+    search_lim: float,
+    fail_closed: bool,
+) -> dict:
+    """Closest copper per (net pair, layer) within search_lim, for all copper and for exposed copper.
 
-    if not args.board.is_file():
-        print(f"error: board not found: {args.board}", file=sys.stderr)
-        return 2
-
-    vmodel: VoltageModel | None = None
-    if args.voltages:
-        if not args.voltages.is_file():
-            print(f"error: voltages file not found: {args.voltages}", file=sys.stderr)
-            return 2
-        try:
-            vmodel = VoltageModel(json.loads(args.voltages.read_text(encoding="utf-8")))
-        except (OSError, ValueError, json.JSONDecodeError) as exc:
-            print(f"error: invalid voltages JSON: {exc}", file=sys.stderr)
-            return 2
-
-    board = pcbnew.LoadBoard(str(args.board))
+    With fail_closed, pairs are not measured when voltage-file nets or zone fills are missing.
+    Raises ValueError for unknown --layers names.
+    """
+    board = pcbnew.LoadBoard(str(board_path))
     all_copper = list(board.GetEnabledLayers().CuStack())
-    if args.layers:
-        want = {name.strip() for name in args.layers.split(",") if name.strip()}
+    if layer_filter:
+        want = {name.strip() for name in layer_filter.split(",") if name.strip()}
         layer_ids = [lid for lid in all_copper if board.GetLayerName(lid) in want]
         unknown_layers = want - {board.GetLayerName(lid) for lid in layer_ids}
         if unknown_layers:
-            print(f"error: unknown copper layer(s): {', '.join(sorted(unknown_layers))}", file=sys.stderr)
-            return 2
+            raise ValueError(f"unknown copper layer(s): {', '.join(sorted(unknown_layers))}")
     else:
         layer_ids = all_copper
 
@@ -428,32 +414,20 @@ def main() -> int:
     if vmodel is not None:
         board_net_names = {str(n) for n in board.GetNetsByName().keys()}
         missing = sorted(n for n in vmodel.known_nets() if n not in board_net_names)
-        if missing and args.target is None:
-            print(f"WARN: voltage file net(s) not found on board: {', '.join(missing)}")
 
     items, unfilled_zones = collect_items(board, layer_ids)
-    if args.target is not None and (missing or unfilled_zones):
-        if missing:
-            print(
-                f"error: voltage file net(s) not found on board: {', '.join(missing)} "
-                "(fix the net names in the voltages JSON)",
-                file=sys.stderr,
-            )
-        if unfilled_zones:
-            print(
-                f"error: empty zone fill(s): {', '.join(unfilled_zones)} (refill & save zones, then rerun)",
-                file=sys.stderr,
-            )
-        return 2
-    if unfilled_zones:
-        print(
-            "WARN: empty zone fill(s) found (refill & save zones before trusting zone clearances): "
-            + ", ".join(unfilled_zones[:10])
-            + (" ..." if len(unfilled_zones) > 10 else "")
-        )
-
-    report_below = args.report_below if args.report_below is not None else max(args.target or 0.0, 1.0)
-    search_lim = max(report_below, args.exposed_below, args.target or 0.0)
+    info = {
+        "board": board,
+        "layer_names": [board.GetLayerName(lid) for lid in layer_ids],
+        "items": items,
+        "unfilled_zones": unfilled_zones,
+        "missing": missing,
+        "best_all": OrderedDict(),
+        "best_exp": OrderedDict(),
+        "evaluated_pairs": 0,
+    }
+    if fail_closed and (missing or unfilled_zones):
+        return info
 
     by_layer: dict[str, list[dict]] = {}
     for item in items:
@@ -470,7 +444,6 @@ def main() -> int:
         return dv_cache[key]
 
     results = []
-    evaluated_pairs = 0
     for lname, group in by_layer.items():
         n = len(group)
         for i in range(n):
@@ -480,9 +453,9 @@ def main() -> int:
                 b = group[j]
                 if a["net"] == b["net"] and not a["net"].startswith("(unconnected"):
                     continue
-                if vmodel is not None and pair_dv(a["net"], b["net"]) < args.min_dv:
+                if vmodel is not None and pair_dv(a["net"], b["net"]) < min_dv:
                     continue
-                evaluated_pairs += 1
+                info["evaluated_pairs"] += 1
                 bb = b["bb"]
                 if (
                     ba[0] > bb[2] + search_lim
@@ -497,16 +470,117 @@ def main() -> int:
 
     results.sort(key=lambda r: r[0])
 
-    best_all: OrderedDict[tuple[tuple[str, str], str], tuple] = OrderedDict()
-    best_exp: OrderedDict[tuple[tuple[str, str], str], tuple] = OrderedDict()
     for row in results:
         _, lname, _, a, b, _, _ = row
         key = (tuple(sorted((a["net"], b["net"]))), lname)
-        best_all.setdefault(key, row)
+        info["best_all"].setdefault(key, row)
         if a["exposed"] and b["exposed"]:
-            best_exp.setdefault(key, row)
+            info["best_exp"].setdefault(key, row)
+    return info
 
-    layer_names = ", ".join(board.GetLayerName(lid) for lid in layer_ids)
+
+def compare_pairs(old: dict, new: dict, report_below: float, search_lim: float, tol: float) -> tuple[list, list]:
+    """Split pair minimums into (regressions, improvements) as (delta, old mm | None, new mm | None, row).
+
+    None means no copper of that pair lies within search_lim; delta then uses search_lim as a lower bound.
+    """
+    worse, better = [], []
+    for key, row in new.items():
+        if key in old:
+            delta = row[0] - old[key][0]
+            if delta < -tol:
+                worse.append((delta, old[key][0], row[0], row))
+            elif delta > tol:
+                better.append((delta, old[key][0], row[0], row))
+        elif row[0] < report_below:
+            worse.append((row[0] - search_lim, None, row[0], row))
+    for key, row in old.items():
+        if key not in new and row[0] < report_below:
+            better.append((search_lim - row[0], row[0], None, row))
+    worse.sort(key=lambda change: change[0])
+    better.sort(key=lambda change: -change[0])
+    return worse, better
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("board", type=Path, help="path to .kicad_pcb (zones read as saved)")
+    parser.add_argument("--voltages", type=Path, help="JSON file describing net voltages / domains / states")
+    parser.add_argument("--min-dv", type=float, default=50.0, help="minimum peak voltage difference to check (V)")
+    parser.add_argument("--target", type=float, help="minimum required clearance in mm (exit 1 if any pair is below)")
+    parser.add_argument("--tol", type=float, default=0.001, help="polygonization tolerance in mm for --target check (default: 0.001)")
+    parser.add_argument("--report-below", type=float, help="print pairs closer than this mm (default: max(target, 1.0))")
+    parser.add_argument("--exposed-below", type=float, default=1.5, help="print exposed pad/via pairs closer than this mm")
+    parser.add_argument("--layers", help="comma-separated copper layer names (default: all board copper layers)")
+    parser.add_argument("--limit", type=int, default=40, help="maximum rows to print per section")
+    parser.add_argument("--baseline", type=Path, help="earlier revision: report clearance regressions and improvements")
+    parser.add_argument("--max-regression", type=float, help="largest allowed all-copper clearance decrease in mm (needs --baseline)")
+    args = parser.parse_args()
+    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stderr.reconfigure(encoding="utf-8")
+
+    if not args.board.is_file():
+        print(f"error: board not found: {args.board}", file=sys.stderr)
+        return 2
+    if args.baseline is not None and not args.baseline.is_file():
+        print(f"error: baseline not found: {args.baseline}", file=sys.stderr)
+        return 2
+    if args.max_regression is not None and args.baseline is None:
+        print("error: --max-regression needs --baseline", file=sys.stderr)
+        return 2
+
+    vmodel: VoltageModel | None = None
+    if args.voltages:
+        if not args.voltages.is_file():
+            print(f"error: voltages file not found: {args.voltages}", file=sys.stderr)
+            return 2
+        try:
+            vmodel = VoltageModel(json.loads(args.voltages.read_text(encoding="utf-8-sig")))
+        except (OSError, ValueError, json.JSONDecodeError) as exc:
+            print(f"error: invalid voltages JSON: {exc}", file=sys.stderr)
+            return 2
+
+    report_below = args.report_below if args.report_below is not None else max(args.target or 0.0, 1.0)
+    search_lim = max(report_below, args.exposed_below, args.target or 0.0)
+    gated = args.target is not None or args.max_regression is not None
+
+    reports: dict[str, dict] = {}
+    for label, path in (("", args.board), ("baseline: ", args.baseline)):
+        if path is None:
+            continue
+        try:
+            info = analyze_board(path, args.layers, vmodel, args.min_dv, search_lim, gated)
+        except ValueError as exc:
+            print(f"error: {label}{exc}", file=sys.stderr)
+            return 2
+        missing, unfilled_zones = info["missing"], info["unfilled_zones"]
+        if missing and not gated:
+            print(f"WARN: {label}voltage file net(s) not found on board: {', '.join(missing)}")
+        if gated and (missing or unfilled_zones):
+            if missing:
+                print(
+                    f"error: {label}voltage file net(s) not found on board: {', '.join(missing)} "
+                    "(fix the net names in the voltages JSON)",
+                    file=sys.stderr,
+                )
+            if unfilled_zones:
+                print(
+                    f"error: {label}empty zone fill(s): {', '.join(unfilled_zones)} (refill & save zones, then rerun)",
+                    file=sys.stderr,
+                )
+            return 2
+        if unfilled_zones:
+            print(
+                f"WARN: {label}empty zone fill(s) found (refill & save zones before trusting zone clearances): "
+                + ", ".join(unfilled_zones[:10])
+                + (" ..." if len(unfilled_zones) > 10 else "")
+            )
+        reports[label] = info
+
+    new, old = reports[""], reports.get("baseline: ")
+    best_all, best_exp = new["best_all"], new["best_exp"]
+    layer_names = ", ".join(new["layer_names"])
+    items = new["items"]
     mode_desc = f"dV >= {args.min_dv:g} V" if vmodel else "all net pairs"
     print(f"board: {args.board.name} | layers: {layer_names} | copper items: {len(items)} | filter: {mode_desc}")
 
@@ -534,19 +608,63 @@ def main() -> int:
     if len(shown_exp) > args.limit:
         print(f"  ... {len(shown_exp) - args.limit} more")
 
+    def fmt_change(change) -> str:
+        delta, was, now, row = change
+        _, lname, dv, a, b, pa, pb = row
+        floor = f">={search_lim:g}"
+        was_str = floor if was is None else f"{was:.3f}"
+        now_str = floor if now is None else f"{now:.3f}"
+        bound = "<=" if was is None else ">=" if now is None else ""
+        dv_str = f" {dv:.0f}V" if vmodel else ""
+        return (
+            f"  {was_str} -> {now_str} ({bound}{delta:+.3f}) mm {lname}{dv_str} "
+            f"{a['net']} [{a['name']}] <-> {b['net']} [{b['name']}] "
+            f"at ({pa[0]:.2f},{pa[1]:.2f})-({pb[0]:.2f},{pb[1]:.2f})"
+        )
+
+    def print_changes(title: str, changes: list) -> None:
+        print(f"\n{title} ({len(changes)}):")
+        for change in changes[: args.limit]:
+            print(fmt_change(change))
+        if len(changes) > args.limit:
+            print(f"  ... {len(changes) - args.limit} more")
+
+    worse: list = []
+    if old is not None:
+        worse, better = compare_pairs(old["best_all"], best_all, report_below, search_lim, args.tol)
+        print_changes("Clearance regressions vs baseline", worse)
+        print_changes("Clearance improvements vs baseline", better)
+        exposed_worse, _ = compare_pairs(old["best_exp"], best_exp, args.exposed_below, search_lim, args.tol)
+        if exposed_worse:
+            print_changes("Exposed copper regressions vs baseline", exposed_worse)
+
+    if not gated:
+        return 0
+    if vmodel is not None and args.min_dv > 0 and new["evaluated_pairs"] == 0:
+        print(
+            f"error: no copper pairs met --min-dv {args.min_dv:g} V (check voltage map and board nets)",
+            file=sys.stderr,
+        )
+        return 2
+    status = 0
     if args.target is not None:
-        if vmodel is not None and args.min_dv > 0 and evaluated_pairs == 0:
-            print(
-                f"error: no copper pairs met --min-dv {args.min_dv:g} V (check voltage map and board nets)",
-                file=sys.stderr,
-            )
-            return 2
         failures = [r for r in best_all.values() if r[0] < args.target - args.tol]
         if failures:
             print(f"\nFAIL: {len(failures)} net-pair/layer combination(s) below target {args.target:g} mm (tol {args.tol:g} mm)")
-            return 1
-        print(f"\nOK: 0 net-pair/layer combinations below target {args.target:g} mm (tol {args.tol:g} mm)")
-    return 0
+            status = 1
+        else:
+            print(f"\nOK: 0 net-pair/layer combinations below target {args.target:g} mm (tol {args.tol:g} mm)")
+    if args.max_regression is not None:
+        exceeded = [change for change in worse if -change[0] > args.max_regression + args.tol]
+        if exceeded:
+            print(
+                f"\nFAIL: {len(exceeded)} regression(s) exceeded --max-regression {args.max_regression:g} mm "
+                f"(tol {args.tol:g} mm)"
+            )
+            status = 1
+        else:
+            print(f"\nOK: 0 regressions exceeded --max-regression {args.max_regression:g} mm (tol {args.tol:g} mm)")
+    return status
 
 
 if __name__ == "__main__":
